@@ -82,6 +82,19 @@
                 <button type="button" class="text-button" id="admin-mark-all-read">Mark all read</button>
               </div>
             </div>
+            <div class="notification-toolbar">
+              <div class="notification-filters" role="group" aria-label="Filter notifications">
+                <button type="button" class="notification-filter is-active" data-notification-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="notification-filter" data-notification-filter="unread" aria-pressed="false">Unread</button>
+                <button type="button" class="notification-filter" data-notification-filter="registration" aria-pressed="false">Residents</button>
+                <button type="button" class="notification-filter" data-notification-filter="request" aria-pressed="false">Requests</button>
+                <button type="button" class="notification-filter" data-notification-filter="concern" aria-pressed="false">Concerns</button>
+              </div>
+              <div class="notification-bulk-actions">
+                <button type="button" class="text-button" id="admin-clear-read">Delete read</button>
+                <button type="button" class="text-button" id="admin-clear-all">Delete all</button>
+              </div>
+            </div>
             <div class="notification-list" id="admin-notification-list" aria-live="polite"></div>
           </div>
         </div>
@@ -175,6 +188,11 @@
               </button>
             </div>
             <div class="record-list" id="admin-activity-list" aria-live="polite"></div>
+            <div class="activity-more">
+              <button type="button" class="small-button" id="admin-activity-toggle" hidden>
+                See all activity
+              </button>
+            </div>
           </section>
 
           <section class="panel" id="admin-announcements" aria-labelledby="admin-announcements-heading">

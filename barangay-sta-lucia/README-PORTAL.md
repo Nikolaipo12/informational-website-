@@ -110,6 +110,8 @@ Important limitation: local passwords are PBKDF2 hashes inside this browser and 
 - **New request or concern:** the admin receives the resident's name, type, date/time, description, and a clickable record.
 - **Status changes:** the resident portal updates automatically through Supabase Realtime.
 - **Read state:** marking a notification read/unread is stored per administrator account, so it follows that account across devices.
+- **Activity preview:** **Recent activity** shows the five newest items first; **See all** reveals the full feed and **Show less** collapses it again.
+- **Notification cleanup:** filter the panel by unread, residents, requests, or concerns; delete one notification, all read notifications, or all notifications. Deletions are per administrator account, so they sync across that admin's devices without hiding notifications from other admins or deleting the related record.
 - **Connection status:** the admin panel shows **Live · updates sync automatically** when Realtime is connected. If the connection drops, it shows a reconnecting message and polls every 45 seconds until realtime returns.
 - **Offline / network errors:** a readable message is shown instead of silently failing.
 
@@ -176,10 +178,12 @@ Sign in at `login.html`. The **Admin panel** button appears on the portal only f
 ## 3. What the admin panel can do
 
 - See totals for registered residents, requests, concerns, and items needing attention.
-- See a **Recent activity** feed of registrations, submissions, deletions, and status changes.
+- See a **Recent activity** feed of registrations, submissions, deletions, and status changes. The five newest items appear first, with **See all** and **Show less** controls for the full feed.
 - Receive a real-time notification badge, sound alert (with mute), toast, and notification panel for new registrations, requests, and concerns.
 - Open a notification to see the resident's name, type, date/time, description, and full submission; click **View record** to jump to it.
 - Mark one notification read/unread, or mark all as read. Read state syncs across devices for the same admin account.
+- Filter notifications by **All**, **Unread**, **Residents**, **Requests**, or **Concerns**.
+- Delete one notification, all read notifications, or all notifications after a confirmation. Cleanup is per admin account: it syncs to that admin's other devices but does not remove the notification for other admins or delete the related record.
 - Add, edit, and delete announcements shown on the home page and `announcements.html`.
 - View every service request with the resident's name, contact details, address, purpose, and reference number.
 - Change a request's status:
@@ -259,11 +263,18 @@ Use two browsers, two browser profiles, or one normal window and one private win
    - Mark a notification read in one browser; the other updates.
    - Mark it unread and confirm it syncs back.
 
-6. **Persistence**
+6. **Activity preview and notification cleanup**
+   - Confirm **Recent activity** shows five items and the **See all** button expands the feed; **Show less** collapses it.
+   - Filter notifications by **Unread**, **Residents**, **Requests**, and **Concerns**, then return to **All**.
+   - Delete one notification and confirm the other admin browser hides it after the realtime update.
+   - Use **Delete read** or **Delete all**, confirm the dialog, and refresh to verify the cleanup persists.
+   - Check that the related request, concern, or resident still exists; only the notification is removed from that admin's view.
+
+7. **Persistence**
    - Refresh both browsers, close them, reopen them, log out, and log back in.
    - Accounts, submissions, statuses, notifications, and activity remain.
 
-7. **Security spot checks**
+8. **Security spot checks**
    - A resident cannot open `admin.html` (redirected to the portal).
    - A resident cannot see another resident's records in the network response.
    - The `service_role` key does not appear anywhere in the site files.
@@ -333,3 +344,5 @@ The existing public pages load the same scripts in this order:
 | `activity_logs` | `id`, `actor_id`, `actor_name`, `action`, `entity_type`, `entity_id`, `description` |
 
 Reference numbers use the format `REQ-YY-NNNNN` and `CON-YY-NNNNN`.
+
+Notification cleanup reuses `notification_reads`: a normal timestamp means the admin has read the notification, while the sentinel value `1970-01-01T00:00:00Z` means that admin dismissed it from their panel. The notification row and other admins' views are unchanged.

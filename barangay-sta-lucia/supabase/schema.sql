@@ -127,6 +127,9 @@ create table if not exists public.notifications (
   )
 );
 
+-- A row normally marks a notification as read. The app also writes a sentinel
+-- read_at value of 1970-01-01T00:00:00Z to dismiss a notification from that
+-- admin's panel without deleting the notification for other administrators.
 create table if not exists public.notification_reads (
   notification_id uuid not null references public.notifications(id) on delete cascade,
   user_id uuid not null references public.profiles(id) on delete cascade,

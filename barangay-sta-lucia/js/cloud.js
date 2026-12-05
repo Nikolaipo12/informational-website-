@@ -35,6 +35,7 @@
   var REMEMBER_KEY = "bsl.cloud.remember.v1";
   var LOGIN_AT_KEY = "bsl.cloud.login-at.v1";
   var MUTE_KEY = "bsl.notify.muted.v1";
+  var DISMISSED_READ_AT = "1970-01-01T00:00:00.000Z";
   var SHORT_SESSION_MS = 12 * 60 * 60 * 1000;
   var REQUEST_STATUSES = BSL.REQUEST_STATUSES;
   var CONCERN_STATUSES = BSL.CONCERN_STATUSES;
@@ -1165,14 +1166,23 @@
         .then(function (readsResult) {
           if (readsResult.error) throw readsResult.error;
           var readIds = {};
+          var dismissed = {};
           (readsResult.data || []).forEach(function (row) {
-            readIds[row.notification_id] = true;
+            if (new Date(row.read_at).getTime() <= 0) {
+              dismissed[row.notification_id] = true;
+            } else {
+              readIds[row.notification_id] = true;
+            }
           });
-          return rows.map(function (row) {
-            var item = mapNotification(row);
-            item.read = !!readIds[row.id];
-            return item;
-          });
+          return rows
+            .filter(function (row) {
+              return !dismissed[row.id];
+            })
+            .map(function (row) {
+              var item = mapNotification(row);
+              item.read = !!readIds[row.id];
+              return item;
+            });
         });
     }).catch(function (error) {
       return reject(error, "Notifications could not be loaded.");
@@ -1236,7 +1246,7 @@
 
       return client
         .from("notification_reads")
-        .select("notification_id")
+        .select("notification_id, read_at")
         .eq("user_id", context.profile.id)
         .in(
           "notification_id",
@@ -1247,12 +1257,17 @@
         .then(function (readsResult) {
           if (readsResult.error) throw readsResult.error;
           var existing = {};
+          var dismissed = {};
           (readsResult.data || []).forEach(function (row) {
-            existing[row.notification_id] = true;
+            if (new Date(row.read_at).getTime() <= 0) {
+              dismissed[row.notification_id] = true;
+            } else {
+              existing[row.notification_id] = true;
+            }
           });
           var missing = rows
             .filter(function (row) {
-              return !existing[row.id];
+              return !existing[row.id] && !dismissed[row.id];
             })
             .map(function (row) {
               return {
@@ -1275,6 +1290,47 @@
     }).catch(function (error) {
       return reject(error, "Notifications could not be marked as read.");
     });
+  }
+
+  function deleteNotification(notificationId) {
+    return deleteNotifications([notificationId]);
+  }
+
+  // Cleanup is per admin: a sentinel read_at row hides the notification from
+  // this account without deleting the record or another admin's inbox.
+  function deleteNotifications(ids) {
+    var profile;
+    try {
+      profile = requireProfile();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+
+    var unique = [];
+    (ids || []).forEach(function (id) {
+      if (id && unique.indexOf(id) === -1) unique.push(id);
+    });
+    if (!unique.length) return Promise.resolve(true);
+
+    return client
+      .from("notification_reads")
+      .upsert(
+        unique.map(function (id) {
+          return {
+            notification_id: id,
+            user_id: profile.id,
+            read_at: DISMISSED_READ_AT
+          };
+        }),
+        { onConflict: "notification_id,user_id" }
+      )
+      .then(function (result) {
+        if (result.error) throw result.error;
+        return true;
+      })
+      .catch(function (error) {
+        return reject(error, "The notifications could not be removed.");
+      });
   }
 
   function unreadNotificationCount() {
@@ -1676,6 +1732,8 @@
   BSL.listNotifications = listNotifications;
   BSL.markNotificationRead = markNotificationRead;
   BSL.markAllNotificationsRead = markAllNotificationsRead;
+  BSL.deleteNotification = deleteNotification;
+  BSL.deleteNotifications = deleteNotifications;
   BSL.unreadNotificationCount = unreadNotificationCount;
   BSL.getNotificationMuted = getNotificationMuted;
   BSL.setNotificationMuted = setNotificationMuted;

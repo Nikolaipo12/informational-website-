@@ -1132,6 +1132,16 @@
     return true;
   }
 
+  function deleteNotification() {
+    // The local demo has no shared notification inbox.
+    return true;
+  }
+
+  function deleteNotifications() {
+    // The local demo has no shared notification inbox.
+    return true;
+  }
+
   function unreadNotificationCount() {
     return 0;
   }
@@ -1279,6 +1289,8 @@
     listNotifications: listNotifications,
     markNotificationRead: markNotificationRead,
     markAllNotificationsRead: markAllNotificationsRead,
+    deleteNotification: deleteNotification,
+    deleteNotifications: deleteNotifications,
     unreadNotificationCount: unreadNotificationCount,
     getNotificationMuted: getNotificationMuted,
     setNotificationMuted: setNotificationMuted,

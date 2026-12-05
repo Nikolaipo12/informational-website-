@@ -41,6 +41,7 @@
 
     var activityList = document.getElementById("admin-activity-list");
     var activityCount = document.getElementById("admin-activity-count");
+    var activityToggle = document.getElementById("admin-activity-toggle");
     var importButton = document.getElementById("admin-import-local");
     var liveStatus = document.getElementById("admin-live-status");
     var liveStatusText = document.getElementById("admin-live-status-text");
@@ -52,6 +53,9 @@
     var notificationSummary = document.getElementById("admin-notification-summary");
     var notificationMute = document.getElementById("admin-notification-mute");
     var notificationMarkAll = document.getElementById("admin-mark-all-read");
+    var notificationFilters = document.querySelectorAll("[data-notification-filter]");
+    var notificationClearRead = document.getElementById("admin-clear-read");
+    var notificationClearAll = document.getElementById("admin-clear-all");
     var notificationDialog = document.getElementById("admin-notification-dialog");
     var notificationDialogType = document.getElementById("admin-notification-dialog-type");
     var notificationDialogTitle = document.getElementById("admin-notification-dialog-title");
@@ -73,10 +77,13 @@
     var refreshTimer = null;
     var notificationsLoaded = false;
     var activeNotificationId = null;
+    var activityExpanded = false;
+    var notificationFilter = "all";
     var audioContext = null;
     var loggingOut = false;
     var lastWarningAt = 0;
     var importedMarkerKey = "bsl.cloud.imported.v1";
+    var ACTIVITY_PREVIEW = 5;
 
     function make(tag, className, text) {
       var node = document.createElement(tag);
@@ -575,9 +582,11 @@
 
     function renderActivity() {
       activityList.textContent = "";
-      activityCount.textContent = String(state.activity.length);
+      var total = state.activity.length;
+      activityCount.textContent = String(total);
 
-      if (state.activity.length === 0) {
+      if (total === 0) {
+        if (activityToggle) activityToggle.hidden = true;
         activityList.appendChild(
           emptyState(
             "No recent activity yet",
@@ -587,16 +596,28 @@
         return;
       }
 
+      var visible = activityExpanded
+        ? state.activity
+        : state.activity.slice(0, ACTIVITY_PREVIEW);
+
       var fragment = document.createDocumentFragment();
-      state.activity.forEach(function (activity) {
+      visible.forEach(function (activity) {
         fragment.appendChild(activityRecord(activity));
       });
       activityList.appendChild(fragment);
+
+      if (activityToggle) {
+        activityToggle.hidden = total <= ACTIVITY_PREVIEW;
+        activityToggle.textContent = activityExpanded
+          ? "Show less"
+          : "See all " + total + " activities";
+        activityToggle.setAttribute("aria-expanded", activityExpanded ? "true" : "false");
+      }
     }
 
     function loadActivity() {
       return call(function () {
-        return BSL.listActivity(12);
+        return BSL.listActivity(500);
       })
         .then(function (items) {
           state.activity = items || [];
@@ -609,6 +630,31 @@
 
     /* ---------- Notifications ---------- */
 
+    function filteredNotifications() {
+      return state.notifications.filter(function (notification) {
+        if (notificationFilter === "all") return true;
+        if (notificationFilter === "unread") return !notification.read;
+        return notification.type === notificationFilter;
+      });
+    }
+
+    function updateNotificationControls() {
+      notificationFilters.forEach(function (button) {
+        var active = button.getAttribute("data-notification-filter") === notificationFilter;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+
+      if (notificationClearRead) {
+        notificationClearRead.disabled = !state.notifications.some(function (notification) {
+          return notification.read;
+        });
+      }
+      if (notificationClearAll) {
+        notificationClearAll.disabled = state.notifications.length === 0;
+      }
+    }
+
     function renderNotifications() {
       var unread = state.notifications.filter(function (item) {
         return !item.read;
@@ -617,7 +663,9 @@
       notificationBadge.hidden = unread === 0;
       notificationBadge.textContent = unread > 99 ? "99+" : String(unread);
       notificationSummary.textContent = unread === 0 ? "All caught up" : unread + " unread";
+      updateNotificationControls();
 
+      var visible = filteredNotifications();
       notificationList.textContent = "";
       if (state.notifications.length === 0) {
         var empty = make("div", "notification-empty");
@@ -629,8 +677,16 @@
         return;
       }
 
+      if (visible.length === 0) {
+        var filteredEmpty = make("div", "notification-empty");
+        filteredEmpty.appendChild(make("strong", null, "No matching notifications"));
+        filteredEmpty.appendChild(make("p", null, "Try a different filter or choose All."));
+        notificationList.appendChild(filteredEmpty);
+        return;
+      }
+
       var fragment = document.createDocumentFragment();
-      state.notifications.forEach(function (notification) {
+      visible.forEach(function (notification) {
         fragment.appendChild(notificationItem(notification));
       });
       notificationList.appendChild(fragment);
@@ -662,6 +718,12 @@
       toggle.setAttribute("data-toggle-notification", notification.id);
       toggle.setAttribute("data-next-read", notification.read ? "0" : "1");
       actions.appendChild(toggle);
+
+      var remove = make("button", "text-button notification-delete", "Delete");
+      remove.type = "button";
+      remove.setAttribute("data-delete-notification", notification.id);
+      remove.setAttribute("aria-label", "Delete notification: " + notification.title);
+      actions.appendChild(remove);
       item.appendChild(actions);
 
       return item;
@@ -685,6 +747,17 @@
 
           state.notifications = list;
           notificationsLoaded = true;
+
+          if (
+            activeNotificationId &&
+            !list.some(function (notification) {
+              return notification.id === activeNotificationId;
+            })
+          ) {
+            activeNotificationId = null;
+            closeNotificationDialog();
+          }
+
           renderNotifications();
 
           if (allowSound && wasLoaded && fresh.length && !BSL.getNotificationMuted()) {
@@ -746,9 +819,140 @@
         });
     }
 
+    function removeNotifications(ids) {
+      if (!ids.length) return Promise.resolve(true);
+      if (typeof BSL.deleteNotifications === "function") {
+        return BSL.deleteNotifications(ids);
+      }
+      return Promise.all(
+        ids.map(function (id) {
+          return BSL.deleteNotification(id);
+        })
+      );
+    }
+
+    function performNotificationDelete(ids) {
+      return call(function () {
+        return removeNotifications(ids);
+      })
+        .then(function () {
+          var removed = {};
+          ids.forEach(function (id) {
+            removed[id] = true;
+          });
+          state.notifications = state.notifications.filter(function (notification) {
+            return !removed[notification.id];
+          });
+
+          if (activeNotificationId && removed[activeNotificationId]) {
+            activeNotificationId = null;
+            closeNotificationDialog();
+          }
+
+          renderNotifications();
+          showAlert(
+            ids.length + " notification" + (ids.length === 1 ? "" : "s") + " deleted.",
+            "info",
+            false
+          );
+        })
+        .catch(function (error) {
+          showAlert(error.message || "The notification could not be deleted.", "error", false);
+        });
+    }
+
+    function deleteNotification(notificationId) {
+      var notification = findNotification(notificationId);
+      if (!notification) return;
+
+      global
+        .showConfirmDialog({
+          tag: "Notification",
+          title: "Delete this notification?",
+          message:
+            "This removes it from the admin notification list. The related record is not deleted.",
+          item: notification.title,
+          confirmLabel: "Delete notification",
+          cancelLabel: "Keep notification"
+        })
+        .then(function (confirmed) {
+          if (!confirmed) return;
+          performNotificationDelete([notificationId]);
+        });
+    }
+
+    function deleteReadNotifications() {
+      var ids = state.notifications
+        .filter(function (notification) {
+          return notification.read;
+        })
+        .map(function (notification) {
+          return notification.id;
+        });
+      if (!ids.length) return;
+
+      global
+        .showConfirmDialog({
+          tag: "Notifications",
+          title: "Delete read notifications?",
+          message:
+            "This removes " +
+            ids.length +
+            " read notification" +
+            (ids.length === 1 ? "" : "s") +
+            " from the admin notification list. The related records are not deleted.",
+          item: ids.length + " read notification" + (ids.length === 1 ? "" : "s"),
+          confirmLabel: "Delete read",
+          cancelLabel: "Keep notifications"
+        })
+        .then(function (confirmed) {
+          if (!confirmed) return;
+          performNotificationDelete(ids);
+        });
+    }
+
+    function deleteAllNotifications() {
+      var ids = state.notifications.map(function (notification) {
+        return notification.id;
+      });
+      if (!ids.length) return;
+
+      global
+        .showConfirmDialog({
+          tag: "Notifications",
+          title: "Delete all notifications?",
+          message:
+            "This removes all " +
+            ids.length +
+            " notifications from the admin notification list. The related records are not deleted.",
+          item: ids.length + " notification" + (ids.length === 1 ? "" : "s"),
+          confirmLabel: "Delete all",
+          cancelLabel: "Keep notifications"
+        })
+        .then(function (confirmed) {
+          if (!confirmed) return;
+          performNotificationDelete(ids);
+        });
+    }
+
+    function positionNotificationPanel() {
+      if (!notificationPanel || notificationPanel.hidden) return;
+
+      var parentRect = notificationPanel.parentElement.getBoundingClientRect();
+      var bellRect = notificationBell.getBoundingClientRect();
+      var panelWidth = Math.min(390, global.innerWidth - 32);
+      var preferredLeft = bellRect.left;
+      var maxLeft = global.innerWidth - panelWidth - 16;
+      var left = Math.max(16, Math.min(preferredLeft, maxLeft));
+
+      notificationPanel.style.left = left - parentRect.left + "px";
+      notificationPanel.style.right = "auto";
+    }
+
     function openNotificationPanel() {
       notificationPanel.hidden = false;
       notificationBell.setAttribute("aria-expanded", "true");
+      positionNotificationPanel();
       loadNotifications(false);
     }
 
@@ -1186,6 +1390,12 @@
         return;
       }
 
+      var notificationDelete = event.target.closest("[data-delete-notification]");
+      if (notificationDelete) {
+        deleteNotification(notificationDelete.getAttribute("data-delete-notification"));
+        return;
+      }
+
       var notificationToggle = event.target.closest("[data-toggle-notification]");
       if (notificationToggle) {
         setNotificationRead(
@@ -1284,6 +1494,10 @@
       }
     });
 
+    global.addEventListener("resize", function () {
+      if (!notificationPanel.hidden) positionNotificationPanel();
+    });
+
     notificationMute.addEventListener("click", function () {
       BSL.setNotificationMuted(!BSL.getNotificationMuted());
       renderMuteButton();
@@ -1294,6 +1508,28 @@
     });
 
     notificationMarkAll.addEventListener("click", markAllNotificationsRead);
+
+    if (activityToggle) {
+      activityToggle.addEventListener("click", function () {
+        activityExpanded = !activityExpanded;
+        renderActivity();
+      });
+    }
+
+    notificationFilters.forEach(function (button) {
+      button.addEventListener("click", function () {
+        notificationFilter = button.getAttribute("data-notification-filter");
+        renderNotifications();
+      });
+    });
+
+    if (notificationClearRead) {
+      notificationClearRead.addEventListener("click", deleteReadNotifications);
+    }
+
+    if (notificationClearAll) {
+      notificationClearAll.addEventListener("click", deleteAllNotifications);
+    }
 
     if (notificationDialog) {
       notificationDialog.addEventListener("click", function (event) {
