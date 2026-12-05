@@ -7,14 +7,27 @@
 
   function startPortalPage() {
   var user = BSL.getCurrentUser();
+
+  function go(url, replace) {
+    if (BSL.router && typeof BSL.router.navigate === "function") {
+      BSL.router.navigate(url, { replace: !!replace });
+    } else if (replace) {
+      global.location.replace(url);
+    } else {
+      global.location.href = url;
+    }
+  }
+
   if (!user) {
-    global.location.replace("login.html?next=portal.html");
+    go("login.html?next=portal.html", true);
     return;
   }
 
   var pageAlert = document.getElementById("page-alert");
   var requestsList = document.getElementById("requests-list");
   var concernsList = document.getElementById("concerns-list");
+  var authUnsubscribe = null;
+  var destroyed = false;
 
   function make(tag, className, text) {
     var node = document.createElement(tag);
@@ -333,9 +346,10 @@
   var refreshTimer = null;
 
   function refreshPortal() {
+    if (destroyed) return Promise.resolve();
     var current = BSL.getCurrentUser();
     if (!current) {
-      global.location.replace("login.html?next=portal.html");
+      go("login.html?next=portal.html", true);
       return Promise.resolve();
     }
     user = current;
@@ -388,14 +402,14 @@
   document.getElementById("logout-button").addEventListener("click", function () {
     loggingOut = true;
     Promise.resolve(BSL.logout()).then(function () {
-      global.location.href = "index.html";
+      go("index.html", true);
     });
   });
 
   if (typeof BSL.onAuthChange === "function") {
-    BSL.onAuthChange(function (profile) {
+    authUnsubscribe = BSL.onAuthChange(function (profile) {
       if (!profile && !loggingOut) {
-        global.location.replace("login.html?next=portal.html");
+        go("login.html?next=portal.html", true);
       }
     });
   }
@@ -408,9 +422,50 @@
   if (flash && flash.message) {
     showPageAlert(flash.message, flash.type || "info", false);
   }
+
+  return function cleanup() {
+    destroyed = true;
+    if (refreshTimer) {
+      global.clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+    if (authUnsubscribe) {
+      authUnsubscribe();
+      authUnsubscribe = null;
+    }
+    if (typeof BSL.unsubscribeRealtime === "function") {
+      BSL.unsubscribeRealtime("portal");
+    }
+  };
   }
 
-  if (BSL.ready && typeof BSL.ready.then === "function") {
+  var activeCleanup = null;
+
+  function mountPortalPage() {
+    if (activeCleanup) {
+      activeCleanup();
+      activeCleanup = null;
+    }
+    activeCleanup = startPortalPage();
+  }
+
+  function destroyPortalPage() {
+    if (!activeCleanup) return;
+    var cleanup = activeCleanup;
+    activeCleanup = null;
+    cleanup();
+  }
+
+  if (BSL.router && typeof BSL.router.register === "function") {
+    BSL.router.register(
+      "portal",
+      {
+        mount: mountPortalPage,
+        destroy: destroyPortalPage
+      },
+      ["portal"]
+    );
+  } else if (BSL.ready && typeof BSL.ready.then === "function") {
     BSL.ready.then(startPortalPage, startPortalPage);
   } else {
     startPortalPage();

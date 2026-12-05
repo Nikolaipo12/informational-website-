@@ -1,34 +1,46 @@
-/* Shared header behaviour and page transitions. */
+/* Shared header behaviour, confirmation dialog, and page helpers. */
 (function (global) {
   "use strict";
 
   var BSL = global.BSL;
-  var isPortalPage = document.body.getAttribute("data-page") === "portal";
-
-  function updatePortalLinks() {
-    var user = BSL ? BSL.getCurrentUser() : null;
-    document.querySelectorAll('a.cta-button[href="portal.html"]').forEach(function (link) {
-      if (user) {
-        link.textContent = "My Portal";
-      } else if (!isPortalPage) {
-        link.textContent = "Resident Login";
-      }
-    });
-  }
-
-  updatePortalLinks();
-  if (BSL && BSL.ready && typeof BSL.ready.then === "function") {
-    BSL.ready.then(updatePortalLinks);
-  }
-  if (BSL && typeof BSL.onAuthChange === "function") {
-    BSL.onAuthChange(updatePortalLinks);
-  }
+  if (!BSL) return;
 
   var body = document.body;
   var reduceMotion =
     typeof global.matchMedia === "function" &&
     global.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var leaving = false;
+
+  function currentPage() {
+    return (body && body.getAttribute("data-page")) || "home";
+  }
+
+  /* ---------- Portal links ---------- */
+
+  function updatePortalLinks() {
+    var user = BSL.getCurrentUser ? BSL.getCurrentUser() : null;
+    var isPortalPage = currentPage() === "portal";
+
+    Array.prototype.forEach.call(
+      document.querySelectorAll('a.cta-button[href="portal.html"]'),
+      function (link) {
+        if (user) {
+          link.textContent = "My Portal";
+        } else if (!isPortalPage) {
+          link.textContent = "Resident Login";
+        } else {
+          link.textContent = "Resident Portal";
+        }
+      }
+    );
+  }
+
+  updatePortalLinks();
+  if (BSL.ready && typeof BSL.ready.then === "function") {
+    BSL.ready.then(updatePortalLinks);
+  }
+  if (typeof BSL.onAuthChange === "function") {
+    BSL.onAuthChange(updatePortalLinks);
+  }
 
   /* ---------- Shared confirmation dialog ---------- */
 
@@ -178,175 +190,182 @@
 
   /* ---------- Mobile navigation ---------- */
 
-  var navToggle = document.getElementById("nav-toggle");
-  var menuToggle = document.querySelector(".menu-toggle");
-  var mobileMenu = document.querySelector(".mobile-menu");
-  var navClose = document.querySelector(".mobile-menu-close");
-
-  if (navToggle && menuToggle && mobileMenu) {
-    if (!mobileMenu.id) mobileMenu.id = "mobile-menu";
-
-    // The checkbox is only the CSS state carrier; the labels are the controls.
-    navToggle.setAttribute("tabindex", "-1");
-
-    menuToggle.setAttribute("role", "button");
-    menuToggle.setAttribute("tabindex", "0");
-    menuToggle.setAttribute("aria-controls", mobileMenu.id);
-
-    var menuToggleLabel = menuToggle.querySelector(".menu-toggle-label");
-
-    if (navClose) {
-      navClose.setAttribute("role", "button");
-      navClose.setAttribute("tabindex", "0");
-    }
-
-    var focusMenuOnOpen = false;
-    var desktopQuery = global.matchMedia("(min-width: 1181px)");
-
-    function setMenuState(open, options) {
-      var settings = options || {};
-      var isOpen = !!open;
-
-      navToggle.checked = isOpen;
-      document.body.classList.toggle("menu-open", isOpen);
-
-      menuToggle.setAttribute("aria-expanded", isOpen ? "true" : "false");
-      if (menuToggleLabel) {
-        menuToggleLabel.textContent = isOpen ? "Close menu" : "Open menu";
-      }
-
-      if (
-        !isOpen &&
-        (mobileMenu.contains(document.activeElement) || document.activeElement === navToggle) &&
-        menuToggle.offsetParent !== null
-      ) {
-        menuToggle.focus({ preventScroll: true });
-      }
-
-      mobileMenu.setAttribute("aria-hidden", isOpen ? "false" : "true");
-      if ("inert" in mobileMenu) mobileMenu.inert = !isOpen;
-
-      if (isOpen && settings.focus) {
-        global.setTimeout(function () {
-          if (!navToggle.checked) return;
-          var first = navClose || mobileMenu.querySelector("a");
-          if (first) first.focus({ preventScroll: true });
-        }, 80);
-      }
-    }
-
-    function closeMenu() {
-      setMenuState(false, { focus: false });
-    }
-
-    // Always start closed, even when the browser restores form state.
-    setMenuState(false, { focus: false });
-
-    navToggle.addEventListener("change", function () {
-      var opened = navToggle.checked;
-      setMenuState(opened, {
-        focus: focusMenuOnOpen || (opened && document.activeElement === navToggle)
-      });
-      focusMenuOnOpen = false;
-    });
-
-    // The label's native checkbox activation can scroll the page to the
-    // off-screen input. Handle the click ourselves to keep the page in place.
-    menuToggle.addEventListener("click", function (event) {
-      event.preventDefault();
-      setMenuState(!navToggle.checked, { focus: false });
-    });
-
-    menuToggle.addEventListener("keydown", function (event) {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      event.preventDefault();
-      focusMenuOnOpen = true;
-      setMenuState(!navToggle.checked, { focus: true });
-      focusMenuOnOpen = false;
-    });
-
-    if (navClose) {
-      navClose.addEventListener("click", function (event) {
-        event.preventDefault();
-        closeMenu();
-      });
-
-      navClose.addEventListener("keydown", function (event) {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        closeMenu();
-      });
-    }
-
-    document.addEventListener("keydown", function (event) {
-      if (event.key !== "Escape" || !navToggle.checked) return;
-      event.preventDefault();
-      closeMenu();
-    });
-
-    mobileMenu.addEventListener("click", function (event) {
-      var link = event.target.closest ? event.target.closest("a") : null;
-      if (link) closeMenu();
-    });
-
-    // The scrim is a label; close explicitly and suppress its default toggle.
-    document.addEventListener("click", function (event) {
-      if (!navToggle.checked) return;
-      if (
-        event.target === navToggle ||
-        mobileMenu.contains(event.target) ||
-        menuToggle.contains(event.target)
-      ) {
-        return;
-      }
-      if (event.target.closest && event.target.closest(".nav-scrim")) {
-        event.preventDefault();
-      }
-      closeMenu();
-    });
-
-    // Keep keyboard focus inside the open panel.
-    mobileMenu.addEventListener("keydown", function (event) {
-      if (event.key !== "Tab" || !navToggle.checked) return;
-
-      var focusables = Array.prototype.filter.call(
-        mobileMenu.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
-        function (element) {
-          return element.offsetParent !== null;
-        }
-      );
-      if (!focusables.length) return;
-
-      var first = focusables[0];
-      var last = focusables[focusables.length - 1];
-
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    });
-
-    function handleDesktopChange(event) {
-      if (event.matches && navToggle.checked) closeMenu();
-    }
-
-    if (desktopQuery.addEventListener) desktopQuery.addEventListener("change", handleDesktopChange);
-    else if (desktopQuery.addListener) desktopQuery.addListener(handleDesktopChange);
-
-    global.addEventListener("pageshow", function () {
-      setMenuState(false, { focus: false });
-    });
+  function menuParts() {
+    return {
+      toggle: document.getElementById("nav-toggle"),
+      button: document.querySelector(".menu-toggle"),
+      menu: document.querySelector(".mobile-menu"),
+      close: document.querySelector(".mobile-menu-close")
+    };
   }
 
-  if (!body) return;
+  function menuOpen() {
+    var parts = menuParts();
+    return !!(parts.toggle && parts.toggle.checked);
+  }
+
+  function setMenuState(open, options) {
+    var parts = menuParts();
+    if (!parts.toggle || !parts.button || !parts.menu) return;
+
+    var settings = options || {};
+    var isOpen = !!open;
+
+    parts.toggle.checked = isOpen;
+    body.classList.toggle("menu-open", isOpen);
+
+    parts.button.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    var label = parts.button.querySelector(".menu-toggle-label");
+    if (label) {
+      label.textContent = isOpen ? "Close menu" : "Open menu";
+    }
+
+    parts.menu.setAttribute("aria-hidden", isOpen ? "false" : "true");
+    if ("inert" in parts.menu) parts.menu.inert = !isOpen;
+
+    if (
+      !isOpen &&
+      (parts.menu.contains(document.activeElement) || document.activeElement === parts.toggle) &&
+      parts.button.offsetParent !== null
+    ) {
+      parts.button.focus({ preventScroll: true });
+    }
+
+    if (isOpen && settings.focus) {
+      global.setTimeout(function () {
+        if (!menuOpen()) return;
+        var first = parts.close || parts.menu.querySelector("a");
+        if (first) first.focus({ preventScroll: true });
+      }, 80);
+    }
+  }
+
+  function initMenu() {
+    var parts = menuParts();
+    if (!parts.toggle || !parts.button || !parts.menu) return;
+
+    if (!parts.menu.id) parts.menu.id = "mobile-menu";
+
+    // The checkbox is only the CSS state carrier; the labels are the controls.
+    parts.toggle.setAttribute("tabindex", "-1");
+
+    parts.button.setAttribute("role", "button");
+    parts.button.setAttribute("tabindex", "0");
+    parts.button.setAttribute("aria-controls", parts.menu.id);
+
+    if (parts.close) {
+      parts.close.setAttribute("role", "button");
+      parts.close.setAttribute("tabindex", "0");
+    }
+
+    setMenuState(false, { focus: false });
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest ? event.target.closest(".menu-toggle") : null;
+    if (button) {
+      event.preventDefault();
+      setMenuState(!menuOpen(), { focus: false });
+      return;
+    }
+
+    var close = event.target.closest ? event.target.closest(".mobile-menu-close") : null;
+    if (close) {
+      event.preventDefault();
+      setMenuState(false, { focus: false });
+      return;
+    }
+
+    var scrim = event.target.closest ? event.target.closest(".nav-scrim") : null;
+    if (scrim && menuOpen()) {
+      event.preventDefault();
+      setMenuState(false, { focus: false });
+      return;
+    }
+
+    if (menuOpen()) {
+      var menu = document.querySelector(".mobile-menu");
+      var toggleButton = document.querySelector(".menu-toggle");
+      if (
+        menu &&
+        !menu.contains(event.target) &&
+        !(toggleButton && toggleButton.contains(event.target))
+      ) {
+        setMenuState(false, { focus: false });
+      }
+    }
+
+    var requestLink = event.target.closest
+      ? event.target.closest("[data-request-type]")
+      : null;
+    if (requestLink) {
+      selectServiceType(requestLink.getAttribute("data-request-type"));
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && menuOpen()) {
+      event.preventDefault();
+      setMenuState(false, { focus: false });
+      return;
+    }
+
+    var button = event.target.closest ? event.target.closest(".menu-toggle") : null;
+    if (button && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      setMenuState(!menuOpen(), { focus: true });
+      return;
+    }
+
+    var close = event.target.closest ? event.target.closest(".mobile-menu-close") : null;
+    if (close && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      setMenuState(false, { focus: false });
+      return;
+    }
+
+    if (event.key !== "Tab" || !menuOpen()) return;
+
+    var menu = document.querySelector(".mobile-menu");
+    if (!menu) return;
+
+    var focusables = Array.prototype.filter.call(
+      menu.querySelectorAll('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'),
+      function (element) {
+        return element.offsetParent !== null;
+      }
+    );
+    if (!focusables.length) return;
+
+    var first = focusables[0];
+    var last = focusables[focusables.length - 1];
+
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+
+  if (typeof global.matchMedia === "function") {
+    var desktopQuery = global.matchMedia("(min-width: 1181px)");
+    var handleDesktopChange = function (event) {
+      if (event.matches && menuOpen()) setMenuState(false, { focus: false });
+    };
+    if (desktopQuery.addEventListener) desktopQuery.addEventListener("change", handleDesktopChange);
+    else if (desktopQuery.addListener) desktopQuery.addListener(handleDesktopChange);
+  }
+
+  global.addEventListener("pageshow", function () {
+    initMenu();
+  });
 
   /* ---------- Live barangay hall status ---------- */
 
-  var HALL_OPEN_MINUTES = 8 * 60; // 8:00 AM
-  var HALL_CLOSE_MINUTES = 17 * 60; // 5:00 PM
+  var HALL_OPEN_MINUTES = 8 * 60;
+  var HALL_CLOSE_MINUTES = 17 * 60;
 
   function getManilaTimeParts() {
     var now = new Date();
@@ -407,6 +426,7 @@
   function selectServiceType(type) {
     var select = document.getElementById("service-type");
     if (!select || !type) return;
+
     var matched = false;
     Array.prototype.forEach.call(select.options, function (option) {
       if (option.value === type || option.textContent === type) {
@@ -414,28 +434,24 @@
         matched = true;
       }
     });
+
     if (matched && typeof Event === "function") {
       select.dispatchEvent(new Event("change", { bubbles: true }));
     }
   }
 
-  document.querySelectorAll("[data-request-type]").forEach(function (link) {
-    link.addEventListener("click", function () {
-      selectServiceType(link.getAttribute("data-request-type"));
-    });
-  });
-
-  try {
-    var requestedService = new URLSearchParams(global.location.search).get("request");
-    if (requestedService) selectServiceType(requestedService);
-  } catch (error) {
-    /* URLSearchParams unavailable; the form remains usable */
+  function applyRequestedService() {
+    try {
+      var requestedService = new URLSearchParams(global.location.search).get("request");
+      if (requestedService) selectServiceType(requestedService);
+    } catch (error) {
+      /* URLSearchParams unavailable; the form remains usable */
+    }
   }
 
-  /* ---------- Initial hash navigation ---------- */
+  /* ---------- Hash navigation ---------- */
 
-  function scrollToInitialHash() {
-    var hash = global.location.hash;
+  function scrollToHash(hash) {
     if (!hash || hash.length < 2) return;
 
     var id = hash.slice(1);
@@ -454,14 +470,19 @@
     global.scrollTo(0, Math.max(0, top));
   }
 
-  if (global.location.hash) {
-    if (document.readyState === "complete") {
-      global.setTimeout(scrollToInitialHash, 0);
-    } else {
-      global.addEventListener("load", function () {
-        global.setTimeout(scrollToInitialHash, 0);
-      });
-    }
+  /* ---------- Page lifecycle ---------- */
+
+  function settlePage() {
+    global.setTimeout(function () {
+      body.classList.add("page-ready");
+    }, 700);
+  }
+
+  function initPage() {
+    initMenu();
+    updatePortalLinks();
+    updateHallStatus();
+    applyRequestedService();
   }
 
   var root = document.documentElement;
@@ -482,88 +503,28 @@
     else global.setTimeout(revealArrivingPage, 30);
   }
 
-  // Safety net for browsers or background tabs that pause CSS animations:
-  // once the entrance should be finished, settle the content.
-  global.setTimeout(function () {
-    body.classList.add("page-ready");
-  }, 700);
-
-  if (reduceMotion) return;
-
-  function clearLeavingState() {
-    leaving = false;
-    body.classList.remove("is-leaving");
+  if (global.location.hash) {
+    if (document.readyState === "complete") {
+      global.setTimeout(function () {
+        scrollToHash(global.location.hash);
+      }, 0);
+    } else {
+      global.addEventListener("load", function () {
+        global.setTimeout(function () {
+          scrollToHash(global.location.hash);
+        }, 0);
+      });
+    }
   }
 
-  // Restore a page normally when it comes back from the browser cache.
-  global.addEventListener("pageshow", function (event) {
-    clearLeavingState();
-    if (event.persisted) {
-      root.classList.remove("page-arriving", "page-revealing");
-      try {
-        global.sessionStorage.removeItem("bsl.nav");
-      } catch (error) {
-        /* storage unavailable */
-      }
-    }
-  });
+  BSL.site = {
+    initPage: initPage,
+    updatePortalLinks: updatePortalLinks,
+    updateHallStatus: updateHallStatus,
+    scrollToHash: scrollToHash,
+    selectServiceType: selectServiceType
+  };
 
-  document.addEventListener("click", function (event) {
-    if (leaving || event.defaultPrevented) return;
-    if (
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
-      return;
-    }
-
-    var link = event.target && event.target.closest ? event.target.closest("a") : null;
-    if (!link) return;
-    if (link.target && link.target !== "_self") return;
-    if (link.hasAttribute("download") || link.hasAttribute("data-no-transition")) return;
-
-    var href = link.getAttribute("href");
-    if (!href || href.charAt(0) === "#") return;
-
-    var destination;
-    try {
-      destination = new URL(link.href, global.location.href);
-    } catch (error) {
-      return;
-    }
-
-    if (
-      destination.protocol !== "http:" &&
-      destination.protocol !== "https:" &&
-      destination.protocol !== "file:"
-    ) {
-      return;
-    }
-    if (destination.origin !== global.location.origin) return;
-
-    // Let same-page anchors scroll normally instead of fading the page out.
-    if (
-      destination.pathname === global.location.pathname &&
-      destination.search === global.location.search
-    ) {
-      return;
-    }
-
-    event.preventDefault();
-    leaving = true;
-    body.classList.add("is-leaving");
-
-    try {
-      global.sessionStorage.setItem("bsl.nav", "1");
-    } catch (error) {
-      /* storage unavailable; navigation still works without the incoming panel */
-    }
-
-    global.setTimeout(function () {
-      global.location.href = destination.href;
-    }, 330);
-  });
+  initMenu();
+  settlePage();
 })(window);

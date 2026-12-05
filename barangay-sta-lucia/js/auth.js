@@ -6,6 +6,16 @@
   if (!BSL) return;
 
   function startAuthPage() {
+  function go(url, replace) {
+    if (BSL.router && typeof BSL.router.navigate === "function") {
+      BSL.router.navigate(url, { replace: !!replace });
+    } else if (replace) {
+      global.location.replace(url);
+    } else {
+      global.location.href = url;
+    }
+  }
+
   var allowedPages = [
     "index.html",
     "announcements.html",
@@ -60,7 +70,7 @@
 
   // Someone who is already signed in should go straight to their destination.
   if (BSL.getCurrentUser()) {
-    global.location.replace(nextPage);
+    go(nextPage, true);
     return;
   }
 
@@ -208,7 +218,7 @@
       })
       .then(function (user) {
         BSL.flash("Welcome back, " + user.firstName + "!", "success");
-        global.location.href = nextPage;
+        go(nextPage, false);
       })
       .catch(function (error) {
         setBusy(loginSubmit, false);
@@ -253,7 +263,7 @@
           "Account created. Welcome to your resident portal, " + user.firstName + "!",
           "success"
         );
-        global.location.href = nextPage;
+        go(nextPage, false);
       })
       .catch(function (error) {
         setBusy(registerSubmit, false);
@@ -277,9 +287,42 @@
   if (currentMode === "register") {
     document.title = "Create Account · Barangay Sta. Lucia";
   }
+
+  return function cleanup() {
+    if (authHeightAnimation && typeof authHeightAnimation.cancel === "function") {
+      authHeightAnimation.cancel();
+    }
+    authHeightAnimation = null;
+  };
   }
 
-  if (BSL.ready && typeof BSL.ready.then === "function") {
+  var activeCleanup = null;
+
+  function mountAuthPage() {
+    if (activeCleanup) {
+      activeCleanup();
+      activeCleanup = null;
+    }
+    activeCleanup = startAuthPage();
+  }
+
+  function destroyAuthPage() {
+    if (!activeCleanup) return;
+    var cleanup = activeCleanup;
+    activeCleanup = null;
+    cleanup();
+  }
+
+  if (BSL.router && typeof BSL.router.register === "function") {
+    BSL.router.register(
+      "auth",
+      {
+        mount: mountAuthPage,
+        destroy: destroyAuthPage
+      },
+      ["login"]
+    );
+  } else if (BSL.ready && typeof BSL.ready.then === "function") {
     BSL.ready.then(startAuthPage, startAuthPage);
   } else {
     startAuthPage();

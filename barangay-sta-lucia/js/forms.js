@@ -6,6 +6,16 @@
   if (!BSL) return;
 
   function startFormsPage() {
+  function go(url, replace) {
+    if (BSL.router && typeof BSL.router.navigate === "function") {
+      BSL.router.navigate(url, { replace: !!replace });
+    } else if (replace) {
+      global.location.replace(url);
+    } else {
+      global.location.href = url;
+    }
+  }
+
   var page = document.body.getAttribute("data-page");
   var form = document.getElementById(page === "services" ? "service-request-form" : "concern-request-form");
   if (!form) return;
@@ -154,7 +164,7 @@
               "Your service request was submitted. Reference " + request.referenceNo + ". You can track it below.",
               "success"
             );
-            global.location.href = "portal.html#requests";
+            go("portal.html#requests", true);
           });
         }
 
@@ -171,7 +181,7 @@
             "Your concern was submitted. Reference " + concern.referenceNo + ". You can track it below.",
             "success"
           );
-          global.location.href = "portal.html#concerns";
+          go("portal.html#concerns", true);
         });
       })
       .catch(function (error) {
@@ -181,7 +191,16 @@
   });
   }
 
-  if (BSL.ready && typeof BSL.ready.then === "function") {
+  if (BSL.router && typeof BSL.router.register === "function") {
+    BSL.router.register(
+      "forms",
+      {
+        mount: startFormsPage,
+        destroy: function () {}
+      },
+      ["services", "concerns"]
+    );
+  } else if (BSL.ready && typeof BSL.ready.then === "function") {
     BSL.ready.then(startFormsPage, startFormsPage);
   } else {
     startFormsPage();

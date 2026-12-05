@@ -9,6 +9,9 @@
     var announcements = [];
     var applyFilter = function () {};
     var refreshTimer = null;
+    var documentClickHandler = null;
+    var authUnsubscribe = null;
+    var destroyed = false;
 
     function make(tag, className, text) {
       var node = document.createElement(tag);
@@ -110,6 +113,7 @@
     }
 
     function refresh() {
+      if (destroyed) return Promise.resolve();
       return call(function () {
         return BSL.listAnnouncements();
       })
@@ -148,7 +152,7 @@
         else dialog.removeAttribute("open");
       }
 
-      document.addEventListener("click", function (event) {
+      documentClickHandler = function (event) {
         var button = event.target.closest("[data-read-announcement]");
         if (!button) return;
 
@@ -170,7 +174,9 @@
 
         if (typeof dialog.showModal === "function") dialog.showModal();
         else dialog.setAttribute("open", "");
-      });
+      };
+
+      document.addEventListener("click", documentClickHandler);
 
       Array.prototype.forEach.call(
         dialog.querySelectorAll("[data-close-announcement]"),
@@ -250,16 +256,61 @@
     refresh().then(startRealtime);
 
     if (typeof BSL.onAuthChange === "function") {
-      BSL.onAuthChange(function (profile) {
+      authUnsubscribe = BSL.onAuthChange(function (profile) {
         if (profile) {
           startRealtime();
           refresh();
         }
       });
     }
+
+    return function cleanup() {
+      destroyed = true;
+      if (refreshTimer) {
+        global.clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+      if (documentClickHandler) {
+        document.removeEventListener("click", documentClickHandler);
+        documentClickHandler = null;
+      }
+      if (authUnsubscribe) {
+        authUnsubscribe();
+        authUnsubscribe = null;
+      }
+      if (typeof BSL.unsubscribeRealtime === "function") {
+        BSL.unsubscribeRealtime("announcements");
+      }
+    };
   }
 
-  if (BSL.ready && typeof BSL.ready.then === "function") {
+  var activeCleanup = null;
+
+  function mountAnnouncementsPage() {
+    if (activeCleanup) {
+      activeCleanup();
+      activeCleanup = null;
+    }
+    activeCleanup = startAnnouncementsPage();
+  }
+
+  function destroyAnnouncementsPage() {
+    if (!activeCleanup) return;
+    var cleanup = activeCleanup;
+    activeCleanup = null;
+    cleanup();
+  }
+
+  if (BSL.router && typeof BSL.router.register === "function") {
+    BSL.router.register(
+      "announcements",
+      {
+        mount: mountAnnouncementsPage,
+        destroy: destroyAnnouncementsPage
+      },
+      ["home", "announcements"]
+    );
+  } else if (BSL.ready && typeof BSL.ready.then === "function") {
     BSL.ready.then(startAnnouncementsPage, startAnnouncementsPage);
   } else {
     startAnnouncementsPage();

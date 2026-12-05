@@ -20,14 +20,24 @@
   };
 
   function startAdminPage() {
+    function go(url, replace) {
+      if (BSL.router && typeof BSL.router.navigate === "function") {
+        BSL.router.navigate(url, { replace: !!replace });
+      } else if (replace) {
+        global.location.replace(url);
+      } else {
+        global.location.href = url;
+      }
+    }
+
     var user = BSL.getCurrentUser();
     if (!user) {
-      global.location.replace("login.html?next=admin.html");
+      go("login.html?next=admin.html", true);
       return;
     }
     if (user.role !== "admin") {
       BSL.flash("Administrator access is required to open the admin panel.", "error");
-      global.location.replace("portal.html");
+      go("portal.html", true);
       return;
     }
 
@@ -84,6 +94,14 @@
     var lastWarningAt = 0;
     var importedMarkerKey = "bsl.cloud.imported.v1";
     var ACTIVITY_PREVIEW = 5;
+    var destroyed = false;
+    var intervalId = null;
+    var authUnsubscribe = null;
+    var documentClickHandler = null;
+    var outsideClickHandler = null;
+    var documentKeydownHandler = null;
+    var resizeHandler = null;
+    var visibilityHandler = null;
 
     function make(tag, className, text) {
       var node = document.createElement(tag);
@@ -546,6 +564,7 @@
     }
 
     function scheduleRefresh() {
+      if (destroyed) return;
       if (refreshTimer) global.clearTimeout(refreshTimer);
       refreshTimer = global.setTimeout(function () {
         refreshTimer = null;
@@ -1284,6 +1303,7 @@
     }
 
     function startRealtime() {
+      if (destroyed) return;
       if (!BSL.isCloud || typeof BSL.subscribeRealtime !== "function") {
         setLiveStatus("local");
         return;
@@ -1382,7 +1402,7 @@
 
     /* ---------- Events ---------- */
 
-    document.addEventListener("click", function (event) {
+    documentClickHandler = function (event) {
       var notificationOpen = event.target.closest("[data-open-notification]");
       if (notificationOpen) {
         var notification = findNotification(notificationOpen.getAttribute("data-open-notification"));
@@ -1474,7 +1494,9 @@
         var dialog = closer.closest("dialog");
         if (dialog && typeof dialog.close === "function") dialog.close();
       }
-    });
+    };
+
+    document.addEventListener("click", documentClickHandler);
 
     notificationBell.addEventListener("click", function (event) {
       event.stopPropagation();
@@ -1482,21 +1504,27 @@
       toggleNotificationPanel();
     });
 
-    document.addEventListener("click", function (event) {
+    outsideClickHandler = function (event) {
       if (!notificationPanel.hidden && !event.target.closest(".notification-wrap")) {
         closeNotificationPanel();
       }
-    });
+    };
 
-    document.addEventListener("keydown", function (event) {
+    document.addEventListener("click", outsideClickHandler);
+
+    documentKeydownHandler = function (event) {
       if (event.key === "Escape" && !notificationPanel.hidden) {
         closeNotificationPanel();
       }
-    });
+    };
 
-    global.addEventListener("resize", function () {
+    document.addEventListener("keydown", documentKeydownHandler);
+
+    resizeHandler = function () {
       if (!notificationPanel.hidden) positionNotificationPanel();
-    });
+    };
+
+    global.addEventListener("resize", resizeHandler);
 
     notificationMute.addEventListener("click", function () {
       BSL.setNotificationMuted(!BSL.getNotificationMuted());
@@ -1807,14 +1835,14 @@
       call(function () {
         return BSL.logout();
       }).then(function () {
-        global.location.href = "index.html";
+        go("index.html", true);
       });
     });
 
     if (typeof BSL.onAuthChange === "function") {
-      BSL.onAuthChange(function (profile) {
+      authUnsubscribe = BSL.onAuthChange(function (profile) {
         if (!profile) {
-          if (!loggingOut) global.location.replace("login.html?next=admin.html");
+          if (!loggingOut) go("login.html?next=admin.html", true);
           return;
         }
 
@@ -1823,7 +1851,7 @@
 
         if (user.role !== "admin") {
           BSL.flash("Administrator access is required to open the admin panel.", "error");
-          global.location.replace("portal.html");
+          go("portal.html", true);
           return;
         }
 
@@ -1832,12 +1860,14 @@
       });
     }
 
-    document.addEventListener("visibilitychange", function () {
+    visibilityHandler = function () {
       if (document.hidden) return;
       loadNotifications(true);
       loadActivity();
       render();
-    });
+    };
+
+    document.addEventListener("visibilitychange", visibilityHandler);
 
     renderMuteButton();
     updateImportButton();
@@ -1845,7 +1875,7 @@
 
     refreshEverything().then(startRealtime);
 
-    global.setInterval(function () {
+    intervalId = global.setInterval(function () {
       if (document.hidden) return;
       loadNotifications(true);
       loadActivity();
@@ -1856,9 +1886,83 @@
     if (flash && flash.message) {
       showAlert(flash.message, flash.type || "info", false);
     }
+
+    return function cleanup() {
+      destroyed = true;
+      removeNotificationToast();
+      if (refreshTimer) {
+        global.clearTimeout(refreshTimer);
+        refreshTimer = null;
+      }
+      if (intervalId) {
+        global.clearInterval(intervalId);
+        intervalId = null;
+      }
+      if (documentClickHandler) {
+        document.removeEventListener("click", documentClickHandler);
+        documentClickHandler = null;
+      }
+      if (outsideClickHandler) {
+        document.removeEventListener("click", outsideClickHandler);
+        outsideClickHandler = null;
+      }
+      if (documentKeydownHandler) {
+        document.removeEventListener("keydown", documentKeydownHandler);
+        documentKeydownHandler = null;
+      }
+      if (resizeHandler) {
+        global.removeEventListener("resize", resizeHandler);
+        resizeHandler = null;
+      }
+      if (visibilityHandler) {
+        document.removeEventListener("visibilitychange", visibilityHandler);
+        visibilityHandler = null;
+      }
+      if (authUnsubscribe) {
+        authUnsubscribe();
+        authUnsubscribe = null;
+      }
+      if (typeof BSL.unsubscribeRealtime === "function") {
+        BSL.unsubscribeRealtime("admin");
+      }
+      if (audioContext && typeof audioContext.close === "function") {
+        try {
+          audioContext.close();
+        } catch (error) {
+          /* ignore */
+        }
+      }
+      audioContext = null;
+    };
   }
 
-  if (BSL.ready && typeof BSL.ready.then === "function") {
+  var activeCleanup = null;
+
+  function mountAdminPage() {
+    if (activeCleanup) {
+      activeCleanup();
+      activeCleanup = null;
+    }
+    activeCleanup = startAdminPage();
+  }
+
+  function destroyAdminPage() {
+    if (!activeCleanup) return;
+    var cleanup = activeCleanup;
+    activeCleanup = null;
+    cleanup();
+  }
+
+  if (BSL.router && typeof BSL.router.register === "function") {
+    BSL.router.register(
+      "admin",
+      {
+        mount: mountAdminPage,
+        destroy: destroyAdminPage
+      },
+      ["admin"]
+    );
+  } else if (BSL.ready && typeof BSL.ready.then === "function") {
     BSL.ready.then(startAdminPage, startAdminPage);
   } else {
     startAdminPage();

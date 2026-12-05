@@ -2394,6 +2394,12 @@ body.page-ready:not(.is-leaving) main{
   transform: none;
 }
 
+/* Client-side navigation: the branded loader covers the swap. Block
+   interaction while the outgoing page is still in place. */
+body.is-routing{
+  pointer-events: none;
+}
+
 /* ============================================================
    White + gray service system
    Final component layer — keeps the legacy class API intact.
@@ -3554,7 +3560,8 @@ footer :focus-visible,
     transition-duration: 0.001ms !important;
   }
   main{ animation: none; }
-  body.is-leaving main{ opacity: 1; transform: none; transition: none; }
+  body.is-leaving main,
+  body.is-routing main{ opacity: 1; transform: none; transition: none; }
   .page-loader,
   body.is-leaving .page-loader,
   html.page-arriving .page-loader,
