@@ -5,6 +5,7 @@
   var BSL = global.BSL;
   if (!BSL) return;
 
+  function startFormsPage() {
   var page = document.body.getAttribute("data-page");
   var form = document.getElementById(page === "services" ? "service-request-form" : "concern-request-form");
   if (!form) return;
@@ -101,10 +102,24 @@
     );
   } else if (draft && user) {
     showAlert("Your draft has been restored. Review your details and submit when ready.", "info");
+  } else if (BSL.isCloud && typeof BSL.getCloudError === "function" && BSL.getCloudError()) {
+    showAlert(BSL.getCloudError(), "error");
+  }
+
+  var submitting = false;
+  var submitButton = form.querySelector('button[type="submit"]');
+  var submitLabel = submitButton ? submitButton.textContent : "";
+
+  function setSubmitting(busy) {
+    submitting = busy;
+    if (!submitButton) return;
+    submitButton.disabled = busy;
+    submitButton.textContent = busy ? "Submitting..." : submitLabel;
   }
 
   form.addEventListener("submit", function (event) {
     event.preventDefault();
+    if (submitting) return;
 
     var currentUser = BSL.getCurrentUser();
     if (!currentUser) {
@@ -122,35 +137,53 @@
       return;
     }
 
-    try {
-      if (page === "services") {
-        var request = BSL.createRequest(currentUser.id, {
-          type: document.getElementById("service-type").value,
-          purpose: document.getElementById("service-purpose").value,
-          contactNumber: currentUser.phone,
-          address: currentUser.address
+    setSubmitting(true);
+
+    Promise.resolve()
+      .then(function () {
+        if (page === "services") {
+          return Promise.resolve(
+            BSL.createRequest(currentUser.id, {
+              type: document.getElementById("service-type").value,
+              purpose: document.getElementById("service-purpose").value,
+              contactNumber: currentUser.phone,
+              address: currentUser.address
+            })
+          ).then(function (request) {
+            BSL.flash(
+              "Your service request was submitted. Reference " + request.referenceNo + ". You can track it below.",
+              "success"
+            );
+            global.location.href = "portal.html#requests";
+          });
+        }
+
+        return Promise.resolve(
+          BSL.createConcern(currentUser.id, {
+            name: currentUser.fullName,
+            contact: currentUser.phone,
+            category: document.getElementById("concern-category").value,
+            subject: document.getElementById("concern-subject").value,
+            message: document.getElementById("concern-message").value
+          })
+        ).then(function (concern) {
+          BSL.flash(
+            "Your concern was submitted. Reference " + concern.referenceNo + ". You can track it below.",
+            "success"
+          );
+          global.location.href = "portal.html#concerns";
         });
-        BSL.flash(
-          "Your service request was submitted. Reference " + request.referenceNo + ". You can track it below.",
-          "success"
-        );
-        global.location.href = "portal.html#requests";
-      } else {
-        var concern = BSL.createConcern(currentUser.id, {
-          name: currentUser.fullName,
-          contact: currentUser.phone,
-          category: document.getElementById("concern-category").value,
-          subject: document.getElementById("concern-subject").value,
-          message: document.getElementById("concern-message").value
-        });
-        BSL.flash(
-          "Your concern was submitted. Reference " + concern.referenceNo + ". You can track it below.",
-          "success"
-        );
-        global.location.href = "portal.html#concerns";
-      }
-    } catch (error) {
-      showAlert(error.message || "Your form could not be submitted. Please try again.", "error");
-    }
+      })
+      .catch(function (error) {
+        setSubmitting(false);
+        showAlert(error.message || "Your form could not be submitted. Please try again.", "error");
+      });
   });
+  }
+
+  if (BSL.ready && typeof BSL.ready.then === "function") {
+    BSL.ready.then(startFormsPage, startFormsPage);
+  } else {
+    startFormsPage();
+  }
 })(window);

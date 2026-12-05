@@ -63,25 +63,26 @@
           <a href="concerns.html">Concerns</a>
         </nav>
 
-        <div class="nav-notifications">
-          <button type="button" class="nav-button" id="notification-bell" aria-label="Notifications">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path stroke="currentColor" stroke-width="1.5" d="M12 1l-2 2l4 4l4-4l-2-2l-4 4l-4-4l2 2Z"/>
-              <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.5"/>
-              <path stroke="currentColor" stroke-width="1.5" d="M12 6v6l4 2"/>
+        <div class="notification-wrap">
+          <button type="button" class="notification-bell" id="admin-notification-bell" aria-label="Notifications" aria-expanded="false" aria-controls="admin-notification-panel">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.7 21a2 2 0 0 1-3.4 0"></path>
             </svg>
-            <span class="notification-badge" id="notification-badge">0</span>
+            <span class="notification-badge" id="admin-notification-badge" hidden>0</span>
           </button>
-          <div class="notifications-dropdown" id="notifications-dropdown" aria-hidden="true">
-            <span class="dropdown-header">Notifications</span>
-            <div class="dropdown-divider"></div>
-            <ul class="dropdown-list" id="notification-list">
-              <!-- Notifications will be populated here -->
-              <li class="dropdown-empty" id="no-notifications">No new notifications</li>
-            </ul>
-            <span class="dropdown-footer">
-              <a href="admin.html" class="dropdown-all-link">Mark all as read</a>
-            </span>
+          <div class="notification-panel" id="admin-notification-panel" hidden>
+            <div class="notification-panel-head">
+              <div class="notification-panel-title">
+                <strong>Notifications</strong>
+                <span id="admin-notification-summary">0 unread</span>
+              </div>
+              <div class="notification-panel-actions">
+                <button type="button" class="text-button" id="admin-notification-mute" aria-pressed="false">Mute sound</button>
+                <button type="button" class="text-button" id="admin-mark-all-read">Mark all read</button>
+              </div>
+            </div>
+            <div class="notification-list" id="admin-notification-list" aria-live="polite"></div>
           </div>
         </div>
 
@@ -116,6 +117,10 @@
             <span class="pill">Barangay office</span>
             <h1>Admin panel</h1>
             <p>Review resident accounts, update service request statuses, and respond to concerns.</p>
+            <p class="live-status" id="admin-live-status" hidden>
+              <span class="live-dot" aria-hidden="true"></span>
+              <span id="admin-live-status-text">Connecting…</span>
+            </p>
           </div>
           <div class="user-actions">
             <div class="user-chip">
@@ -156,6 +161,22 @@
         </div>
 
         <div class="admin-stack">
+          <section class="panel" id="admin-activity" aria-labelledby="admin-activity-heading">
+            <div class="panel-head">
+              <div>
+                <h2 id="admin-activity-heading">
+                  Recent activity
+                  <span class="count-pill" id="admin-activity-count">0</span>
+                </h2>
+                <p>New registrations, submissions, and status changes appear here automatically.</p>
+              </div>
+              <button type="button" class="small-button" id="admin-import-local" hidden>
+                Import this browser's records
+              </button>
+            </div>
+            <div class="record-list" id="admin-activity-list" aria-live="polite"></div>
+          </section>
+
           <section class="panel" id="admin-announcements" aria-labelledby="admin-announcements-heading">
             <div class="panel-head">
               <div>
@@ -289,53 +310,29 @@
       </form>
     </dialog>
 
+    <dialog class="form-dialog" id="admin-notification-dialog" aria-labelledby="admin-notification-dialog-title">
+      <div class="dialog-head">
+        <div>
+          <span class="pill" id="admin-notification-dialog-type">Notification</span>
+          <h2 id="admin-notification-dialog-title">Notification</h2>
+          <p id="admin-notification-dialog-time"></p>
+        </div>
+        <button type="button" class="dialog-close" data-close-notification-dialog aria-label="Close notification">&times;</button>
+      </div>
+      <div class="dialog-body">
+        <p id="admin-notification-dialog-body"></p>
+        <div class="detail-grid" id="admin-notification-dialog-details"></div>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary-button" data-close-notification-dialog>Close</button>
+        <button type="button" class="form-button" id="admin-notification-open-record">View record</button>
+      </div>
+    </dialog>
+
+    <script src="js/vendor/supabase.js"></script>
+    <script src="js/supabase-config.js"></script>
     <script src="js/db.js"></script>
-    <script>
-      // Initialize Supabase real-time subscriptions when admin dashboard loads
-      document.addEventListener('DOMContentLoaded', function() {
-        if (global.BSL) {
-          // Subscribe to new user registrations
-          var unsubUsers = global.BSL.subscribeToNewUsers(function(user) {
-            // Dispatch event to update admin dashboard
-            var event = new CustomEvent('bsl:new-user', { detail: user });
-            document.dispatchEvent(event);
-          });
-
-          // Subscribe to new service requests
-          var unsubRequests = global.BSL.subscribeToNewRequests(function(request) {
-            var event = new CustomEvent('bsl:new-request', { detail: request });
-            document.dispatchEvent(event);
-          });
-
-          // Subscribe to new concerns
-          var unsubConcerns = global.BSL.subscribeToNewConcerns(function(concern) {
-            var event = new CustomEvent('bsl:new-concern', { detail: concern });
-            document.dispatchEvent(event);
-          });
-
-          // Subscribe to status updates
-          var unsubStatus = global.BSL.subscribeToStatusUpdates(function(request) {
-            var event = new CustomEvent('bsl:status-updated', { detail: request });
-            document.dispatchEvent(event);
-          });
-
-          // Subscribe to new notifications
-          var unsubNotifications = global.BSL.subscribeToNewNotifications(function(notification) {
-            var event = new CustomEvent('bsl:new-notification', { detail: notification });
-            document.dispatchEvent(event);
-          });
-
-          // Clean up on page unload
-          window.addEventListener('beforeunload', function() {
-            unsubUsers();
-            unsubRequests();
-            unsubConcerns();
-            unsubStatus();
-            unsubNotifications();
-          });
-        }
-      });
-    </script>
+    <script src="js/cloud.js"></script>
     <script src="js/site.js"></script>
     <script src="js/admin.js"></script>
   </body>

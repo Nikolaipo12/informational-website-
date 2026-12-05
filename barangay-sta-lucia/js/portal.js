@@ -5,6 +5,7 @@
   var BSL = global.BSL;
   if (!BSL) return;
 
+  function startPortalPage() {
   var user = BSL.getCurrentUser();
   if (!user) {
     global.location.replace("login.html?next=portal.html");
@@ -129,61 +130,86 @@
   }
 
   function render() {
-    var requests = BSL.listRequests(user.id);
-    var concerns = BSL.listConcerns(user.id);
+    return Promise.all([
+      Promise.resolve(BSL.listRequests(user.id)),
+      Promise.resolve(BSL.listConcerns(user.id))
+    ])
+      .then(function (results) {
+        var requests = results[0] || [];
+        var concerns = results[1] || [];
 
-    requestsList.textContent = "";
-    if (requests.length === 0) {
-      requestsList.appendChild(
-        emptyState(
-          "No service requests yet",
-          "Requests you file through the Services page will appear here with their reference number and status."
-        )
-      );
-    } else {
-      var requestFragment = document.createDocumentFragment();
-      requests.forEach(function (request) {
-        requestFragment.appendChild(requestRecord(request));
+        requestsList.textContent = "";
+        if (requests.length === 0) {
+          requestsList.appendChild(
+            emptyState(
+              "No service requests yet",
+              "Requests you file through the Services page will appear here with their reference number and status."
+            )
+          );
+        } else {
+          var requestFragment = document.createDocumentFragment();
+          requests.forEach(function (request) {
+            requestFragment.appendChild(requestRecord(request));
+          });
+          requestsList.appendChild(requestFragment);
+        }
+
+        concernsList.textContent = "";
+        if (concerns.length === 0) {
+          concernsList.appendChild(
+            emptyState(
+              "No concerns submitted",
+              "Concerns you send through the Concerns page will appear here with the barangay office's response."
+            )
+          );
+        } else {
+          var concernFragment = document.createDocumentFragment();
+          concerns.forEach(function (concern) {
+            concernFragment.appendChild(concernRecord(concern));
+          });
+          concernsList.appendChild(concernFragment);
+        }
+
+        var activeStatuses = [
+          "Pending",
+          "Under Review",
+          "Approved",
+          "In Progress",
+          "Processing",
+          "Ready for Pickup"
+        ];
+        var activeConcernStatuses = [
+          "Open",
+          "Under Review",
+          "In Review",
+          "Approved",
+          "In Progress"
+        ];
+
+        var activeRequests = requests.filter(function (request) {
+          return activeStatuses.indexOf(request.status) !== -1;
+        }).length;
+
+        var activeConcerns = concerns.filter(function (concern) {
+          return activeConcernStatuses.indexOf(concern.status) !== -1;
+        }).length;
+
+        var completed =
+          requests.filter(function (request) {
+            return request.status === "Completed" || request.status === "Resolved";
+          }).length +
+          concerns.filter(function (concern) {
+            return concern.status === "Resolved";
+          }).length;
+
+        document.getElementById("stat-open-requests").textContent = String(activeRequests);
+        document.getElementById("stat-open-concerns").textContent = String(activeConcerns);
+        document.getElementById("stat-completed").textContent = String(completed);
+        document.getElementById("stat-member-since").textContent = BSL.formatMonthYear(user.createdAt);
+      })
+      .catch(function (error) {
+        showPageAlert(error.message || "Your requests and concerns could not be loaded.", "error", false);
       });
-      requestsList.appendChild(requestFragment);
-    }
-
-    concernsList.textContent = "";
-    if (concerns.length === 0) {
-      concernsList.appendChild(
-        emptyState(
-          "No concerns submitted",
-          "Concerns you send through the Concerns page will appear here with the barangay office's response."
-        )
-      );
-    } else {
-      var concernFragment = document.createDocumentFragment();
-      concerns.forEach(function (concern) {
-        concernFragment.appendChild(concernRecord(concern));
-      });
-      concernsList.appendChild(concernFragment);
-    }
-
-    var activeRequests = requests.filter(function (request) {
-      return request.status === "Pending" || request.status === "Processing" || request.status === "Ready for Pickup";
-    }).length;
-
-    var activeConcerns = concerns.filter(function (concern) {
-      return concern.status === "Open" || concern.status === "In Review";
-    }).length;
-
-    var completed =
-      requests.filter(function (request) {
-        return request.status === "Completed";
-      }).length +
-      concerns.filter(function (concern) {
-        return concern.status === "Resolved";
-      }).length;
-
-    document.getElementById("stat-open-requests").textContent = String(activeRequests);
-    document.getElementById("stat-open-concerns").textContent = String(activeConcerns);
-    document.getElementById("stat-completed").textContent = String(completed);
-    document.getElementById("stat-member-since").textContent = BSL.formatMonthYear(user.createdAt);
   }
 
   function prefillAccountDetails() {
@@ -204,32 +230,46 @@
     if (!button) return;
 
     var requestId = button.getAttribute("data-cancel-request");
-    var request = BSL.listRequests(user.id).filter(function (item) {
-      return item.id === requestId;
-    })[0];
-    if (!request) return;
 
-    global
-      .showConfirmDialog({
-        tag: "Service request",
-        title: "Cancel this service request?",
-        message:
-          "This permanently deletes the request from the database and removes it from your portal. This cannot be undone.",
-        item: request.type + " · " + request.referenceNo,
-        confirmLabel: "Cancel & remove",
-        cancelLabel: "Keep request"
+    Promise.resolve(BSL.listRequests(user.id))
+      .then(function (items) {
+        var request = (items || []).filter(function (item) {
+          return item.id === requestId;
+        })[0];
+        if (!request) return;
+
+        return global
+          .showConfirmDialog({
+            tag: "Service request",
+            title: "Cancel this service request?",
+            message:
+              "This permanently deletes the request from the database and removes it from your portal. This cannot be undone.",
+            item: request.type + " · " + request.referenceNo,
+            confirmLabel: "Cancel & remove",
+            cancelLabel: "Keep request"
+          })
+          .then(function (confirmed) {
+            if (!confirmed) return;
+
+            return Promise.resolve(BSL.cancelRequest(user.id, requestId))
+              .then(function () {
+                return render();
+              })
+              .then(function () {
+                clearPageAlert();
+                showPageAlert("The service request has been cancelled and removed.", "info", true);
+              })
+              .catch(function (error) {
+                showPageAlert(
+                  error.message || "The request could not be cancelled.",
+                  "error",
+                  true
+                );
+              });
+          });
       })
-      .then(function (confirmed) {
-        if (!confirmed) return;
-
-        try {
-          BSL.cancelRequest(user.id, requestId);
-          render();
-          clearPageAlert();
-          showPageAlert("The service request has been cancelled and removed.", "info", true);
-        } catch (error) {
-          showPageAlert(error.message || "The request could not be cancelled.", "error", true);
-        }
+      .catch(function (error) {
+        showPageAlert(error.message || "The request could not be cancelled.", "error", true);
       });
   });
 
@@ -238,32 +278,46 @@
     if (!button) return;
 
     var concernId = button.getAttribute("data-cancel-concern");
-    var concern = BSL.listConcerns(user.id).filter(function (item) {
-      return item.id === concernId;
-    })[0];
-    if (!concern) return;
 
-    global
-      .showConfirmDialog({
-        tag: "Concern",
-        title: "Cancel this concern?",
-        message:
-          "This permanently deletes the concern from the database and removes it from your portal. This cannot be undone.",
-        item: concern.subject + " · " + concern.referenceNo,
-        confirmLabel: "Cancel & remove",
-        cancelLabel: "Keep concern"
+    Promise.resolve(BSL.listConcerns(user.id))
+      .then(function (items) {
+        var concern = (items || []).filter(function (item) {
+          return item.id === concernId;
+        })[0];
+        if (!concern) return;
+
+        return global
+          .showConfirmDialog({
+            tag: "Concern",
+            title: "Cancel this concern?",
+            message:
+              "This permanently deletes the concern from the database and removes it from your portal. This cannot be undone.",
+            item: concern.subject + " · " + concern.referenceNo,
+            confirmLabel: "Cancel & remove",
+            cancelLabel: "Keep concern"
+          })
+          .then(function (confirmed) {
+            if (!confirmed) return;
+
+            return Promise.resolve(BSL.cancelConcern(user.id, concernId))
+              .then(function () {
+                return render();
+              })
+              .then(function () {
+                clearPageAlert();
+                showPageAlert("The concern has been cancelled and removed.", "info", true);
+              })
+              .catch(function (error) {
+                showPageAlert(
+                  error.message || "The concern could not be cancelled.",
+                  "error",
+                  true
+                );
+              });
+          });
       })
-      .then(function (confirmed) {
-        if (!confirmed) return;
-
-        try {
-          BSL.cancelConcern(user.id, concernId);
-          render();
-          clearPageAlert();
-          showPageAlert("The concern has been cancelled and removed.", "info", true);
-        } catch (error) {
-          showPageAlert(error.message || "The concern could not be cancelled.", "error", true);
-        }
+      .catch(function (error) {
+        showPageAlert(error.message || "The concern could not be cancelled.", "error", true);
       });
   });
 
@@ -276,17 +330,89 @@
     if (adminLink) adminLink.hidden = user.role !== "admin";
   }
 
+  var refreshTimer = null;
+
+  function refreshPortal() {
+    var current = BSL.getCurrentUser();
+    if (!current) {
+      global.location.replace("login.html?next=portal.html");
+      return Promise.resolve();
+    }
+    user = current;
+    prefillAccountDetails();
+    refreshAdminUi();
+    return render();
+  }
+
+  function scheduleRefresh() {
+    if (refreshTimer) global.clearTimeout(refreshTimer);
+    refreshTimer = global.setTimeout(function () {
+      refreshTimer = null;
+      refreshPortal();
+    }, 300);
+  }
+
+  function startRealtime() {
+    if (!BSL.isCloud || typeof BSL.subscribeRealtime !== "function") return;
+
+    var profile = BSL.getCurrentUser();
+    if (!profile) return;
+
+    BSL.subscribeRealtime("portal", {
+      tables: [
+        { table: "service_requests", filter: "user_id=eq." + profile.id },
+        { table: "concerns", filter: "user_id=eq." + profile.id },
+        { table: "profiles", filter: "id=eq." + profile.id }
+      ],
+      onChange: function (payload, table) {
+        if (table === "profiles") {
+          BSL.refreshCurrentUser()
+            .then(function (current) {
+              if (!current) return;
+              user = current;
+              prefillAccountDetails();
+              refreshAdminUi();
+            })
+            .catch(function () {
+              /* Keep the last known profile visible. */
+            });
+          return;
+        }
+        scheduleRefresh();
+      }
+    });
+  }
+
+  var loggingOut = false;
+
   document.getElementById("logout-button").addEventListener("click", function () {
-    BSL.logout();
-    global.location.href = "index.html";
+    loggingOut = true;
+    Promise.resolve(BSL.logout()).then(function () {
+      global.location.href = "index.html";
+    });
   });
 
+  if (typeof BSL.onAuthChange === "function") {
+    BSL.onAuthChange(function (profile) {
+      if (!profile && !loggingOut) {
+        global.location.replace("login.html?next=portal.html");
+      }
+    });
+  }
+
   prefillAccountDetails();
-  render();
   refreshAdminUi();
+  render().then(startRealtime);
 
   var flash = BSL.consumeFlash();
   if (flash && flash.message) {
     showPageAlert(flash.message, flash.type || "info", false);
+  }
+  }
+
+  if (BSL.ready && typeof BSL.ready.then === "function") {
+    BSL.ready.then(startPortalPage, startPortalPage);
+  } else {
+    startPortalPage();
   }
 })(window);

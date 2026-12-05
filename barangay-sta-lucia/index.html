@@ -215,29 +215,10 @@
       </div>
     </footer>
 
+    <script src="js/vendor/supabase.js"></script>
+    <script src="js/supabase-config.js"></script>
     <script src="js/db.js"></script>
-    <script>
-      // Initialize Supabase when the SDK is loaded
-      document.addEventListener('DOMContentLoaded', function() {
-        // Check if Supabase is available
-        if (typeof SupabaseClient !== 'undefined' && global.BSL) {
-          // Initialize Supabase real-time subscriptions
-          global.BSL.subscribeToNewUsers(function(user) {
-            // Notify admin dashboards via custom event
-            var event = new CustomEvent('bsl:new-user', { detail: user });
-            document.dispatchEvent(event);
-          });
-          global.BSL.subscribeToNewRequests(function(request) {
-            var event = new CustomEvent('bsl:new-request', { detail: request });
-            document.dispatchEvent(event);
-          });
-          global.BSL.subscribeToNewConcerns(function(concern) {
-            var event = new CustomEvent('bsl:new-concern', { detail: concern });
-            document.dispatchEvent(event);
-          });
-        }
-      });
-    </script>
+    <script src="js/cloud.js"></script>
     <script src="js/site.js"></script>
     <script src="js/announcements.js"></script>
   </body>

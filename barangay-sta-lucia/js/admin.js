@@ -5,965 +5,1626 @@
   var BSL = global.BSL;
   if (!BSL) return;
 
-  var user = BSL.getCurrentUser();
-  if (!user) {
-    global.location.replace("login.html?next=admin.html");
-    return;
-  }
-  if (user.role !== "admin") {
-    BSL.flash("Administrator access is required to open the admin panel.", "error");
-    global.location.replace("portal.html");
-    return;
-  }
+  var RECORD_TYPE_LABELS = {
+    service_request: "Service request",
+    concern: "Concern",
+    profile: "Resident account",
+    announcement: "Announcement"
+  };
 
-  var alertEl = document.getElementById("admin-alert");
-  var announcementsList = document.getElementById("admin-announcements-list");
-  var requestsList = document.getElementById("admin-requests-list");
-  var concernsList = document.getElementById("admin-concerns-list");
-  var residentsList = document.getElementById("admin-residents-list");
-  var announcementDialog = document.getElementById("announcement-dialog");
-  var announcementForm = document.getElementById("announcement-form");
+  var NOTIFICATION_TYPE_LABELS = {
+    registration: "New resident",
+    request: "Service request",
+    concern: "Concern",
+    status_update: "Status update"
+  };
 
-  // Notification center elements
-  var notificationBell = null;
-  var notificationBadge = null;
-  var notificationsDropdown = null;
-  var unreadCount = 0;
-
-  function make(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = text;
-    return node;
-  }
-
-  function showAlert(message, type, scrollToAlert) {
-    alertEl.textContent = message;
-    alertEl.className = "alert alert-" + (type || "info");
-    alertEl.hidden = false;
-    if (scrollToAlert) {
-      alertEl.scrollIntoView({ behavior: "smooth", block: "center" });
+  function startAdminPage() {
+    var user = BSL.getCurrentUser();
+    if (!user) {
+      global.location.replace("login.html?next=admin.html");
+      return;
     }
-  }
-
-  function initialsOf(account) {
-    var first = (account.firstName || "").charAt(0);
-    var last = (account.lastName || "").charAt(0);
-    return (first + last).toUpperCase() || "AD";
-  }
-
-  function statusBadge(status) {
-    return make("span", "status-badge " + BSL.statusClass(status), status);
-  }
-
-  function recordMeta(parts) {
-    return make("div", "record-meta", parts.filter(Boolean).join(" · "));
-  }
-
-  function emptyState(title, copy) {
-    var box = make("div", "panel-empty");
-    box.appendChild(make("strong", null, title));
-    box.appendChild(make("p", null, copy));
-    return box;
-  }
-
-  function showDialogAlert(form, message) {
-    var alert = form.querySelector("[data-dialog-alert]");
-    if (!alert) return;
-    alert.textContent = message;
-    alert.className = "alert alert-error";
-    alert.hidden = false;
-  }
-
-  function clearDialogAlert(form) {
-    var alert = form.querySelector("[data-dialog-alert]");
-    if (!alert) return;
-    alert.hidden = true;
-    alert.textContent = "";
-  }
-
-  function todayValue() {
-    var today = new Date();
-    return (
-      today.getFullYear() +
-      "-" +
-      String(today.getMonth() + 1).padStart(2, "0") +
-      "-" +
-      String(today.getDate()).padStart(2, "0")
-    );
-  }
-
-  function statusField(current, options, attribute, id) {
-    var label = make("label", "admin-status-field");
-    label.appendChild(make("span", "admin-field-label", "Status"));
-
-    var select = document.createElement("select");
-    select.className = "admin-status-select";
-    select.setAttribute(attribute, id);
-
-    options.forEach(function (status) {
-      var option = document.createElement("option");
-      option.value = status;
-      option.textContent = status;
-      select.appendChild(option);
-    });
-
-    select.value = current;
-    label.appendChild(select);
-    return label;
-  }
-
-  function announcementRecord(announcement) {
-    var article = make("article", "record admin-record announcement-record");
-
-    var top = make("div", "record-top");
-    var heading = make("div", "record-heading");
-    heading.appendChild(make("h3", null, announcement.title));
-    heading.appendChild(
-      recordMeta([
-        announcement.category,
-        "Posted " + BSL.formatDate(announcement.publishedAt),
-        "By " + (announcement.authorName || "Barangay Office")
-      ])
-    );
-    top.appendChild(heading);
-
-    var actions = make("div", "admin-record-actions");
-    var edit = make("button", "small-button", "Edit");
-    edit.type = "button";
-    edit.setAttribute("data-edit-announcement", announcement.id);
-    actions.appendChild(edit);
-
-    var remove = make("button", "small-button danger-outline", "Delete");
-    remove.type = "button";
-    remove.setAttribute("data-delete-announcement", announcement.id);
-    actions.appendChild(remove);
-
-    top.appendChild(actions);
-    article.appendChild(top);
-    article.appendChild(make("p", "record-text", announcement.body));
-
-    return article;
-  }
-
-  function requestRecord(request) {
-    var article = make("article", "record admin-record");
-
-    var top = make("div", "record-top");
-    var heading = make("div", "record-heading");
-    heading.appendChild(make("h3", null, request.type));
-    heading.appendChild(
-      recordMeta([
-        request.referenceNo,
-        request.residentName,
-        "Filed " + BSL.formatDate(request.createdAt)
-      ])
-    );
-    top.appendChild(heading);
-    top.appendChild(statusBadge(request.status));
-    article.appendChild(top);
-
-    article.appendChild(make("p", "record-text", request.purpose));
-
-    var details = make("div", "admin-detail-grid");
-    var contact = make("div", "admin-detail");
-    contact.appendChild(make("span", "admin-field-label", "Contact"));
-    contact.appendChild(make("span", null, request.contactNumber));
-    details.appendChild(contact);
-
-    var address = make("div", "admin-detail");
-    address.appendChild(make("span", "admin-field-label", "Address"));
-    address.appendChild(make("span", null, request.address));
-    details.appendChild(address);
-
-    var email = make("div", "admin-detail");
-    email.appendChild(make("span", "admin-field-label", "Email"));
-    email.appendChild(make("span", null, request.residentEmail || "—"));
-    details.appendChild(email);
-    article.appendChild(details);
-
-    var controls = make("div", "admin-controls");
-    controls.appendChild(
-      statusField(request.status, BSL.REQUEST_STATUSES, "data-request-status", request.id)
-    );
-    controls.appendChild(
-      make(
-        "span",
-        "record-note",
-        "Saving a new status updates the resident's portal immediately."
-      )
-    );
-    var remove = make("button", "small-button danger-outline", "Delete request");
-    remove.type = "button";
-    remove.setAttribute("data-delete-admin-request", request.id);
-    controls.appendChild(remove);
-    article.appendChild(controls);
-
-    return article;
-  }
-
-  function concernRecord(concern) {
-    var article = make("article", "record admin-record");
-
-    var top = make("div", "record-top");
-    var heading = make("div", "record-heading");
-    heading.appendChild(make("h3", null, concern.subject));
-    heading.appendChild(
-      recordMeta([
-        concern.referenceNo,
-        concern.category,
-        concern.residentName,
-        "Filed " + BSL.formatDate(concern.createdAt)
-      ])
-    );
-    top.appendChild(heading);
-    top.appendChild(statusBadge(concern.status));
-    article.appendChild(top);
-
-    article.appendChild(make("p", "record-text", concern.message));
-
-    var details = make("div", "admin-detail-grid");
-    var contact = make("div", "admin-detail");
-    contact.appendChild(make("span", "admin-field-label", "Contact given"));
-    contact.appendChild(make("span", null, concern.contact));
-    details.appendChild(contact);
-
-    var email = make("div", "admin-detail");
-    email.appendChild(make("span", "admin-field-label", "Account email"));
-    email.appendChild(make("span", null, concern.residentEmail || "—"));
-    details.appendChild(email);
-    article.appendChild(details);
-
-    var responseLabel = make("label", "admin-response-field");
-    responseLabel.appendChild(make("span", "admin-field-label", "Response to resident (optional)"));
-    var response = document.createElement("textarea");
-    response.className = "admin-response";
-    response.maxLength = 2000;
-    response.placeholder = "Write an update the resident will see in their portal.";
-    response.value = concern.response || "";
-    response.setAttribute("data-concern-response", concern.id);
-    responseLabel.appendChild(response);
-    article.appendChild(responseLabel);
-
-    var controls = make("div", "admin-controls");
-    controls.appendChild(
-      statusField(concern.status, BSL.CONCERN_STATUSES, "data-concern-status", concern.id)
-    );
-
-    var save = make("button", "form-button form-button-small", "Save concern update");
-    save.type = "button";
-    save.setAttribute("data-save-concern", concern.id);
-    controls.appendChild(save);
-
-    var remove = make("button", "small-button danger-outline", "Delete concern");
-    remove.type = "button";
-    remove.setAttribute("data-delete-admin-concern", concern.id);
-    controls.appendChild(remove);
-    article.appendChild(controls);
-
-    return article;
-  }
-
-  function residentRecord(resident) {
-    var article = make("article", "record admin-record resident-record");
-
-    var top = make("div", "record-top");
-    var heading = make("div", "record-heading");
-    var nameLine = make("h3");
-    nameLine.appendChild(document.createTextNode(resident.fullName + " "));
-    var roleBadge = make(
-      "span",
-      "role-badge " + (resident.role === "admin" ? "role-admin" : "role-resident"),
-      resident.role === "admin" ? "Administrator" : "Resident"
-    );
-    nameLine.appendChild(roleBadge);
-    heading.appendChild(nameLine);
-
-    heading.appendChild(
-      recordMeta([resident.email, resident.phone, "Joined " + BSL.formatDate(resident.createdAt)])
-    );
-    heading.appendChild(make("div", "record-meta", resident.address));
-    top.appendChild(heading);
-
-    if (resident.id === user.id) {
-      top.appendChild(make("span", "pill", "You"));
-    } else {
-      var action = make(
-        "button",
-        "small-button " + (resident.role === "admin" ? "danger-outline" : ""),
-        resident.role === "admin" ? "Remove admin" : "Make admin"
-      );
-      action.type = "button";
-      action.setAttribute("data-set-role", resident.id);
-      action.setAttribute("data-next-role", resident.role === "admin" ? "resident" : "admin");
-      top.appendChild(action);
-    }
-
-    article.appendChild(top);
-    return article;
-  }
-
-  function render() {
-    var announcements = BSL.listAnnouncements();
-    var requests = BSL.listAllRequests(user.id);
-    var concerns = BSL.listAllConcerns(user.id);
-    var residents = BSL.listResidents(user.id);
-
-    // Announcements
-    announcementsList.textContent = "";
-    if (announcements.length === 0) {
-      announcementsList.appendChild(
-        emptyState(
-          "No announcements yet",
-          "Publish your first announcement to share news on the public website."
-        )
-      );
-    } else {
-      var announcementFragment = document.createDocumentFragment();
-      announcements.forEach(function (announcement) {
-        announcementFragment.appendChild(announcementRecord(announcement));
-      });
-      announcementsList.appendChild(announcementFragment);
-    }
-
-    // Requests
-    requestsList.textContent = "";
-    if (requests.length === 0) {
-      requestsList.appendChild(
-        emptyState("No service requests yet", "Requests filed by residents will appear here.")
-      );
-    } else {
-      var requestFragment = document.createDocumentFragment();
-      requests.forEach(function (request) {
-        requestFragment.appendChild(requestRecord(request));
-      });
-      requestsList.appendChild(requestFragment);
-    }
-
-    // Concerns
-    concernsList.textContent = "";
-    if (concerns.length === 0) {
-      concernsList.appendChild(
-        emptyState("No concerns yet", "Complaints, suggestions, and community reports will appear here.")
-      );
-    } else {
-      var concernFragment = document.createDocumentFragment();
-      concerns.forEach(function (concern) {
-        concernFragment.appendChild(concernRecord(concern));
-      });
-      concernsList.appendChild(concernFragment);
-    }
-
-    // Residents & admins
-    residentsList.textContent = "";
-    var residentFragment = document.createDocumentFragment();
-    residents.forEach(function (resident) {
-      residentFragment.appendChild(residentRecord(resident));
-    });
-    residentsList.appendChild(residentFragment);
-
-    var attention =
-      requests.filter(function (request) {
-        return request.status === "Pending";
-      }).length +
-      concerns.filter(function (concern) {
-        return concern.status === "Open";
-      }).length;
-
-    document.getElementById("admin-stat-residents").textContent = String(residents.length);
-    document.getElementById("admin-stat-requests").textContent = String(requests.length);
-    document.getElementById("admin-stat-concerns").textContent = String(concerns.length);
-    document.getElementById("admin-stat-attention").textContent = String(attention);
-    document.getElementById("admin-announcements-count").textContent = String(announcements.length);
-    document.getElementById("admin-requests-count").textContent = String(requests.length);
-    document.getElementById("admin-concerns-count").textContent = String(concerns.length);
-    document.getElementById("admin-residents-count").textContent = String(residents.length);
-  }
-
-  document.getElementById("admin-name").textContent = user.fullName;
-  document.getElementById("admin-email").textContent = user.email;
-  document.getElementById("admin-initials").textContent = initialsOf(user);
-
-  // Initialize notification count from database
-  initNotificationCount();
-
-  // Notification center elements
-  notificationBell = document.getElementById("notification-bell");
-  notificationBadge = document.getElementById("notification-badge");
-  notificationsDropdown = document.getElementById("notifications-dropdown");
-  var notificationList = document.getElementById("notification-list");
-
-  // Initialize notification count from database
-  function initNotificationCount() {
-    var database = getDatabase();
-    var notifs = database.notifications || [];
-    unreadCount = notifs.filter(function (n) { return n.status === "unread"; }).length;
-    updateNotificationBadge();
-  }
-
-  // Update notification badge
-  function updateNotificationBadge() {
-    if (notificationBadge) {
-      if (unreadCount > 0) {
-        notificationBadge.textContent = unreadCount > 99 ? "99+" : unreadCount;
-        notificationBadge.hidden = false;
-      } else {
-        notificationBadge.hidden = true;
-      }
-    }
-  }
-
-  // Add notification to UI
-  function addNotificationToUI(notification) {
-    if (!notificationList) return;
-
-    var isUnread = notification.status === "unread";
-    var li = document.createElement("li");
-    li.className = "notification-item " + (isUnread ? "unread" : "read");
-    li.innerHTML = [
-      '<div class="notification-content">',
-      '  <div class="notification-title">' + (notification.title || "New alert") + '</div>',
-      '  <div class="notification-message">' + (notification.message || "") + '</div>',
-      '  <div class="notification-meta">' + (notification.createdAt ? BS.formatDate(notification.createdAt) : "") + '</div>',
-      '</div>',
-      '<div class="notification-action">',
-      '  <button class="btn-mark-read' + (isUnread ? "" : " read") + '" data-notif-id="' + notification.id + '">' + (isUnread ? "Mark as read" : "Read") + '</button>',
-      '</div>'
-    ].join("");
-
-    if (notificationList.children.length <= 1) {
-      // Remove "no notifications" item if it exists
-      var emptyItem = document.getElementById("no-notifications");
-      if (emptyItem) emptyItem.remove();
-    }
-
-    notificationList.prepend(li);
-
-    // Add click handler to mark as read
-    var markReadBtn = li.querySelector(".btn-mark-read");
-    if (markReadBtn) {
-      markReadBtn.addEventListener("click", function(e) {
-        e.stopPropagation();
-        markNotificationAsRead(notification.id);
-      });
-    }
-
-    updateNotificationBadge();
-  }
-
-  // Mark notification as read
-  function markNotificationAsRead(notificationId) {
-    var database = getDatabase();
-    var notifs = database.notifications || [];
-
-    var target = notifs.find(function (n) { return n.id === notificationId; });
-    if (target) {
-      target.status = "read";
-      saveDatabase(database);
-    }
-
-    // Remove from UI or mark as read
-    var item = document.querySelector(".notification-item[data-notif-id='" + notificationId + "']");
-    if (item) {
-      item.classList.add("read");
-      setTimeout(function() {
-        if (item.parentNode) {
-          item.parentNode.removeChild(item);
-        }
-      }, 300);
-    }
-
-    updateNotificationBadge();
-
-    // Show alert
-    if (notificationBell) {
-      showAlert("Notification marked as read", "info", false);
-    }
-  }
-
-  // Handle real-time new user event
-  document.addEventListener('bsl:new-user', function (event) {
-    var newUser = event.detail;
-    var database = getDatabase();
-    var notif = {
-      id: "notif_newuser_" + newUser.id + "_" + Date.now(),
-      type: "new_user",
-      title: "New resident registered",
-      message: newUser.firstName + " " + newUser.lastName + " has just created an account.",
-      relatedId: newUser.id,
-      relatedType: "user",
-      status: "unread",
-      createdAt: nowIso()
-    };
-
-    database.notifications = database.notifications || [];
-    // Check for duplicate
-    var exists = database.notifications.some(function (n) {
-      return n.relatedId === newUser.id && n.type === "new_user";
-    });
-    if (!exists) {
-      database.notifications.push(notif);
-      saveDatabase(database);
-    }
-
-    addNotificationToUI(notif);
-    showAlert("New resident registered: " + newUser.firstName + " " + newUser.lastName, "success", false);
-  });
-
-  // Handle real-time new request event
-  document.addEventListener('bsl:new-request', function (event) {
-    var newRequest = event.detail;
-    var database = getDatabase();
-    var notif = {
-      id: "notif_newreq_" + newRequest.id + "_" + Date.now(),
-      type: "new_request",
-      title: "New service request submitted",
-      message: "Resident " + (newRequest.residentName || "unknown") + " submitted: " + newRequest.type,
-      relatedId: newRequest.id,
-      relatedType: "request",
-      status: "unread",
-      createdAt: nowIso()
-    };
-
-    database.notifications = database.notifications || [];
-    var exists = database.notifications.some(function (n) {
-      return n.relatedId === newRequest.id && n.type === "new_request";
-    });
-    if (!exists) {
-      database.notifications.push(notif);
-      saveDatabase(database);
-    }
-
-    addNotificationToUI(notif);
-  });
-
-  // Handle real-time new concern event
-  document.addEventListener('bsl:new-concern', function (event) {
-    var newConcern = event.detail;
-    var database = getDatabase();
-    var notif = {
-      id: "notif_newcon_" + newConcern.id + "_" + Date.now(),
-      type: "new_concern",
-      title: "New concern submitted",
-      message: "Resident " + newConcern.residentName + " submitted: " + newConcern.subject,
-      relatedId: newConcern.id,
-      relatedType: "concern",
-      status: "unread",
-      createdAt: nowIso()
-    };
-
-    database.notifications = database.notifications || [];
-    var exists = database.notifications.some(function (n) {
-      return n.relatedId === newConcern.id && n.type === "new_concern";
-    });
-    if (!exists) {
-      database.notifications.push(notif);
-      saveDatabase(database);
-    }
-
-    addNotificationToUI(notif);
-  });
-
-  // Handle real-time status update event
-  document.addEventListener('bsl:status-updated', function (event) {
-    var request = event.detail;
-    var database = getDatabase();
-    var notif = {
-      id: "notif_status_" + request.id + "_" + Date.now(),
-      type: "request_status_changed",
-      title: "Service request status updated",
-      message: "Your request " + request.referenceNo + " is now " + request.status + ".",
-      relatedId: request.id,
-      relatedType: "request",
-      residentName: request.residentName || "resident",
-      status: request.status,
-      createdAt: nowIso()
-    };
-
-    database.notifications = database.notifications || [];
-    var exists = database.notifications.some(function (n) {
-      return n.relatedId === request.id && n.type === "request_status_changed";
-    });
-    if (!exists) {
-      database.notifications.push(notif);
-      saveDatabase(database);
-    }
-
-    addNotificationToUI(notif);
-    showAlert("Request status updated to " + request.status, "info", false);
-  });
-
-  // Notification bell click handler
-  if (notificationBell) {
-    notificationBell.addEventListener("click", function(e) {
-      e.stopPropagation();
-      notificationsDropdown.hidden = !notificationsDropdown.hidden;
-      if (notificationsDropdown.hidden) {
-        notificationBell.setAttribute("aria-expanded", "false");
-      } else {
-        notificationBell.setAttribute("aria-expanded", "true");
-        // Load notifications when opening
-        loadNotificationsFromDatabase();
-      }
-    });
-  }
-
-  // Load notifications from database
-  function loadNotificationsFromDatabase() {
-    var database = getDatabase();
-    var notifs = database.notifications || [];
-
-    // Clear existing
-    notificationList.innerHTML = "";
-
-    if (notifs.length === 0) {
-      notificationList.innerHTML = '<li class="dropdown-empty" id="no-notifications">No new notifications</li>';
-      updateNotificationBadge();
+    if (user.role !== "admin") {
+      BSL.flash("Administrator access is required to open the admin panel.", "error");
+      global.location.replace("portal.html");
       return;
     }
 
-    // Sort by date (newest first)
-    notifs.sort(function (a, b) {
-      return new Date(b.createdAt) - new Date(a.createdAt);
-    });
+    var alertEl = document.getElementById("admin-alert");
+    var announcementsList = document.getElementById("admin-announcements-list");
+    var requestsList = document.getElementById("admin-requests-list");
+    var concernsList = document.getElementById("admin-concerns-list");
+    var residentsList = document.getElementById("admin-residents-list");
+    var announcementDialog = document.getElementById("announcement-dialog");
+    var announcementForm = document.getElementById("announcement-form");
 
-    // Add each notification
-    notifs.forEach(function (notif) {
-      addNotificationToUI(notif);
-    });
+    var activityList = document.getElementById("admin-activity-list");
+    var activityCount = document.getElementById("admin-activity-count");
+    var importButton = document.getElementById("admin-import-local");
+    var liveStatus = document.getElementById("admin-live-status");
+    var liveStatusText = document.getElementById("admin-live-status-text");
 
-    updateNotificationBadge();
-  }
+    var notificationBell = document.getElementById("admin-notification-bell");
+    var notificationBadge = document.getElementById("admin-notification-badge");
+    var notificationPanel = document.getElementById("admin-notification-panel");
+    var notificationList = document.getElementById("admin-notification-list");
+    var notificationSummary = document.getElementById("admin-notification-summary");
+    var notificationMute = document.getElementById("admin-notification-mute");
+    var notificationMarkAll = document.getElementById("admin-mark-all-read");
+    var notificationDialog = document.getElementById("admin-notification-dialog");
+    var notificationDialogType = document.getElementById("admin-notification-dialog-type");
+    var notificationDialogTitle = document.getElementById("admin-notification-dialog-title");
+    var notificationDialogTime = document.getElementById("admin-notification-dialog-time");
+    var notificationDialogBody = document.getElementById("admin-notification-dialog-body");
+    var notificationDialogDetails = document.getElementById("admin-notification-dialog-details");
+    var notificationOpenRecord = document.getElementById("admin-notification-open-record");
 
-  // Mark all as read
-  function markAllNotificationsRead() {
-    var database = getDatabase();
-    var notifs = database.notifications || [];
+    var state = {
+      announcements: [],
+      requests: [],
+      concerns: [],
+      residents: [],
+      notifications: [],
+      activity: []
+    };
 
-    notifs.forEach(function (notif) {
-      notif.status = "read";
-    });
-    saveDatabase(database);
+    var renderSequence = 0;
+    var refreshTimer = null;
+    var notificationsLoaded = false;
+    var activeNotificationId = null;
+    var audioContext = null;
+    var loggingOut = false;
+    var lastWarningAt = 0;
+    var importedMarkerKey = "bsl.cloud.imported.v1";
 
-    // Clear UI
-    notificationList.innerHTML = "";
-    updateNotificationBadge();
+    function make(tag, className, text) {
+      var node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text != null) node.textContent = text;
+      return node;
+    }
 
-    showAlert("All notifications marked as read", "success", false);
-  }
-
-  // Add click outside to close dropdown
-  document.addEventListener("click", function(e) {
-    if (notificationBell && notificationsDropdown && !notificationBell.contains(e.target) && !notificationsDropdown.contains(e.target)) {
-      notificationsDropdown.hidden = true;
-      if (notificationBell) {
-        notificationBell.setAttribute("aria-expanded", "false");
+    function call(fn) {
+      try {
+        return Promise.resolve(fn());
+      } catch (error) {
+        return Promise.reject(error);
       }
     }
-  });
-    announcementForm.reset();
-    clearDialogAlert(announcementForm);
 
-    var idField = document.getElementById("announcement-id");
-    idField.value = "";
-    document.getElementById("announcement-date").value = todayValue();
-    document.getElementById("announcement-dialog-title").textContent = "New announcement";
-    document.getElementById("announcement-submit").textContent = "Publish announcement";
+    function showAlert(message, type, scrollToAlert) {
+      alertEl.textContent = message;
+      alertEl.className = "alert alert-" + (type || "info");
+      alertEl.hidden = false;
+      if (scrollToAlert) {
+        alertEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
 
-    if (announcementId) {
-      var announcement = BSL.listAnnouncements().filter(function (item) {
-        return item.id === announcementId;
-      })[0];
+    function cloudWarning(message, error) {
+      if (!BSL.isCloud) return;
+      var now = Date.now();
+      if (now - lastWarningAt < 60000) return;
+      lastWarningAt = now;
+      showAlert((error && error.message) || message, "error", false);
+    }
 
-      if (!announcement) {
-        showAlert("That announcement could not be found.", "error", true);
+    function formatDateTime(isoDate) {
+      if (!isoDate) return "—";
+      var date = new Date(isoDate);
+      if (isNaN(date.getTime())) return "—";
+      var time;
+      try {
+        time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      } catch (error) {
+        time = date.toTimeString().slice(0, 5);
+      }
+      return BSL.formatDate(isoDate) + " · " + time;
+    }
+
+    function recordElementId(recordType, recordId) {
+      return "record-" + String(recordType || "").replace(/_/g, "-") + "-" + recordId;
+    }
+
+    function initialsOf(account) {
+      var first = (account.firstName || "").charAt(0);
+      var last = (account.lastName || "").charAt(0);
+      return (first + last).toUpperCase() || "AD";
+    }
+
+    function statusBadge(status) {
+      return make("span", "status-badge " + BSL.statusClass(status), status);
+    }
+
+    function recordMeta(parts) {
+      return make("div", "record-meta", parts.filter(Boolean).join(" · "));
+    }
+
+    function emptyState(title, copy) {
+      var box = make("div", "panel-empty");
+      box.appendChild(make("strong", null, title));
+      box.appendChild(make("p", null, copy));
+      return box;
+    }
+
+    function showDialogAlert(form, message) {
+      var alert = form.querySelector("[data-dialog-alert]");
+      if (!alert) return;
+      alert.textContent = message;
+      alert.className = "alert alert-error";
+      alert.hidden = false;
+    }
+
+    function clearDialogAlert(form) {
+      var alert = form.querySelector("[data-dialog-alert]");
+      if (!alert) return;
+      alert.hidden = true;
+      alert.textContent = "";
+    }
+
+    function todayValue() {
+      var today = new Date();
+      return (
+        today.getFullYear() +
+        "-" +
+        String(today.getMonth() + 1).padStart(2, "0") +
+        "-" +
+        String(today.getDate()).padStart(2, "0")
+      );
+    }
+
+    function statusField(current, options, attribute, id) {
+      var label = make("label", "admin-status-field");
+      label.appendChild(make("span", "admin-field-label", "Status"));
+
+      var select = document.createElement("select");
+      select.className = "admin-status-select";
+      select.setAttribute(attribute, id);
+
+      options.forEach(function (status) {
+        var option = document.createElement("option");
+        option.value = status;
+        option.textContent = status;
+        select.appendChild(option);
+      });
+
+      select.value = current;
+      label.appendChild(select);
+      return label;
+    }
+
+    function findAnnouncement(id) {
+      return (
+        state.announcements.filter(function (item) {
+          return item.id === id;
+        })[0] || null
+      );
+    }
+
+    function findNotification(id) {
+      return (
+        state.notifications.filter(function (item) {
+          return item.id === id;
+        })[0] || null
+      );
+    }
+
+    function findRecord(recordType, recordId) {
+      var list = [];
+      if (recordType === "service_request") list = state.requests;
+      else if (recordType === "concern") list = state.concerns;
+      else if (recordType === "profile") list = state.residents;
+      else if (recordType === "announcement") list = state.announcements;
+
+      return (
+        list.filter(function (item) {
+          return item.id === recordId;
+        })[0] || null
+      );
+    }
+
+    /* ---------- Record rendering ---------- */
+
+    function announcementRecord(announcement) {
+      var article = make("article", "record admin-record announcement-record");
+      article.id = recordElementId("announcement", announcement.id);
+
+      var top = make("div", "record-top");
+      var heading = make("div", "record-heading");
+      heading.appendChild(make("h3", null, announcement.title));
+      heading.appendChild(
+        recordMeta([
+          announcement.category,
+          "Posted " + BSL.formatDate(announcement.publishedAt),
+          "By " + (announcement.authorName || "Barangay Office")
+        ])
+      );
+      top.appendChild(heading);
+
+      var actions = make("div", "admin-record-actions");
+      var edit = make("button", "small-button", "Edit");
+      edit.type = "button";
+      edit.setAttribute("data-edit-announcement", announcement.id);
+      actions.appendChild(edit);
+
+      var remove = make("button", "small-button danger-outline", "Delete");
+      remove.type = "button";
+      remove.setAttribute("data-delete-announcement", announcement.id);
+      actions.appendChild(remove);
+
+      top.appendChild(actions);
+      article.appendChild(top);
+      article.appendChild(make("p", "record-text", announcement.body));
+
+      return article;
+    }
+
+    function requestRecord(request) {
+      var article = make("article", "record admin-record");
+      article.id = recordElementId("service_request", request.id);
+
+      var top = make("div", "record-top");
+      var heading = make("div", "record-heading");
+      heading.appendChild(make("h3", null, request.type));
+      heading.appendChild(
+        recordMeta([
+          request.referenceNo,
+          request.residentName,
+          "Filed " + BSL.formatDate(request.createdAt)
+        ])
+      );
+      top.appendChild(heading);
+      top.appendChild(statusBadge(request.status));
+      article.appendChild(top);
+
+      article.appendChild(make("p", "record-text", request.purpose));
+
+      var details = make("div", "admin-detail-grid");
+      var contact = make("div", "admin-detail");
+      contact.appendChild(make("span", "admin-field-label", "Contact"));
+      contact.appendChild(make("span", null, request.contactNumber));
+      details.appendChild(contact);
+
+      var address = make("div", "admin-detail");
+      address.appendChild(make("span", "admin-field-label", "Address"));
+      address.appendChild(make("span", null, request.address));
+      details.appendChild(address);
+
+      var email = make("div", "admin-detail");
+      email.appendChild(make("span", "admin-field-label", "Email"));
+      email.appendChild(make("span", null, request.residentEmail || "—"));
+      details.appendChild(email);
+      article.appendChild(details);
+
+      var controls = make("div", "admin-controls");
+      controls.appendChild(
+        statusField(request.status, BSL.REQUEST_STATUSES, "data-request-status", request.id)
+      );
+      controls.appendChild(
+        make(
+          "span",
+          "record-note",
+          "Saving a new status updates the resident's portal immediately."
+        )
+      );
+      var remove = make("button", "small-button danger-outline", "Delete request");
+      remove.type = "button";
+      remove.setAttribute("data-delete-admin-request", request.id);
+      controls.appendChild(remove);
+      article.appendChild(controls);
+
+      return article;
+    }
+
+    function concernRecord(concern) {
+      var article = make("article", "record admin-record");
+      article.id = recordElementId("concern", concern.id);
+
+      var top = make("div", "record-top");
+      var heading = make("div", "record-heading");
+      heading.appendChild(make("h3", null, concern.subject));
+      heading.appendChild(
+        recordMeta([
+          concern.referenceNo,
+          concern.category,
+          concern.residentName,
+          "Filed " + BSL.formatDate(concern.createdAt)
+        ])
+      );
+      top.appendChild(heading);
+      top.appendChild(statusBadge(concern.status));
+      article.appendChild(top);
+
+      article.appendChild(make("p", "record-text", concern.message));
+
+      var details = make("div", "admin-detail-grid");
+      var contact = make("div", "admin-detail");
+      contact.appendChild(make("span", "admin-field-label", "Contact given"));
+      contact.appendChild(make("span", null, concern.contact));
+      details.appendChild(contact);
+
+      var email = make("div", "admin-detail");
+      email.appendChild(make("span", "admin-field-label", "Account email"));
+      email.appendChild(make("span", null, concern.residentEmail || "—"));
+      details.appendChild(email);
+      article.appendChild(details);
+
+      var responseLabel = make("label", "admin-response-field");
+      responseLabel.appendChild(make("span", "admin-field-label", "Response to resident (optional)"));
+      var response = document.createElement("textarea");
+      response.className = "admin-response";
+      response.maxLength = 2000;
+      response.placeholder = "Write an update the resident will see in their portal.";
+      response.value = concern.response || "";
+      response.setAttribute("data-concern-response", concern.id);
+      responseLabel.appendChild(response);
+      article.appendChild(responseLabel);
+
+      var controls = make("div", "admin-controls");
+      controls.appendChild(
+        statusField(concern.status, BSL.CONCERN_STATUSES, "data-concern-status", concern.id)
+      );
+
+      var save = make("button", "form-button form-button-small", "Save concern update");
+      save.type = "button";
+      save.setAttribute("data-save-concern", concern.id);
+      controls.appendChild(save);
+
+      var remove = make("button", "small-button danger-outline", "Delete concern");
+      remove.type = "button";
+      remove.setAttribute("data-delete-admin-concern", concern.id);
+      controls.appendChild(remove);
+      article.appendChild(controls);
+
+      return article;
+    }
+
+    function residentRecord(resident) {
+      var article = make("article", "record admin-record resident-record");
+      article.id = recordElementId("profile", resident.id);
+
+      var top = make("div", "record-top");
+      var heading = make("div", "record-heading");
+      var nameLine = make("h3");
+      nameLine.appendChild(document.createTextNode(resident.fullName + " "));
+      var roleBadge = make(
+        "span",
+        "role-badge " + (resident.role === "admin" ? "role-admin" : "role-resident"),
+        resident.role === "admin" ? "Administrator" : "Resident"
+      );
+      nameLine.appendChild(roleBadge);
+      heading.appendChild(nameLine);
+
+      heading.appendChild(
+        recordMeta([resident.email, resident.phone, "Joined " + BSL.formatDate(resident.createdAt)])
+      );
+      heading.appendChild(make("div", "record-meta", resident.address));
+      top.appendChild(heading);
+
+      if (resident.id === user.id) {
+        top.appendChild(make("span", "pill", "You"));
+      } else {
+        var action = make(
+          "button",
+          "small-button " + (resident.role === "admin" ? "danger-outline" : ""),
+          resident.role === "admin" ? "Remove admin" : "Make admin"
+        );
+        action.type = "button";
+        action.setAttribute("data-set-role", resident.id);
+        action.setAttribute("data-next-role", resident.role === "admin" ? "resident" : "admin");
+        top.appendChild(action);
+      }
+
+      article.appendChild(top);
+      return article;
+    }
+
+    function renderAnnouncements() {
+      announcementsList.textContent = "";
+      if (state.announcements.length === 0) {
+        announcementsList.appendChild(
+          emptyState(
+            "No announcements yet",
+            "Publish your first announcement to share news on the public website."
+          )
+        );
         return;
       }
 
-      idField.value = announcement.id;
-      document.getElementById("announcement-title").value = announcement.title;
-      document.getElementById("announcement-category").value = announcement.category;
-      document.getElementById("announcement-date").value = announcement.publishedAt;
-      document.getElementById("announcement-body").value = announcement.body;
-      document.getElementById("announcement-dialog-title").textContent = "Edit announcement";
-      document.getElementById("announcement-submit").textContent = "Save changes";
+      var fragment = document.createDocumentFragment();
+      state.announcements.forEach(function (announcement) {
+        fragment.appendChild(announcementRecord(announcement));
+      });
+      announcementsList.appendChild(fragment);
     }
 
-    if (typeof announcementDialog.showModal === "function") {
-      announcementDialog.showModal();
-    } else {
-      announcementDialog.setAttribute("open", "");
-    }
-    document.getElementById("announcement-title").focus();
-  }
-
-  document.addEventListener("click", function (event) {
-    var opener = event.target.closest("[data-open-announcement-dialog]");
-    if (opener) {
-      openAnnouncementDialog();
-      return;
-    }
-
-    var editButton = event.target.closest("[data-edit-announcement]");
-    if (editButton) {
-      openAnnouncementDialog(editButton.getAttribute("data-edit-announcement"));
-      return;
-    }
-
-    var deleteButton = event.target.closest("[data-delete-announcement]");
-    if (deleteButton) {
-      var announcementId = deleteButton.getAttribute("data-delete-announcement");
-      var announcement = BSL.listAnnouncements().filter(function (item) {
-        return item.id === announcementId;
-      })[0];
-      if (!announcement) return;
-
-      global
-        .showConfirmDialog({
-          tag: "Announcement",
-          title: "Delete this announcement?",
-          message:
-            "This removes it from the public home page and announcements page. This cannot be undone.",
-          item: announcement.title,
-          confirmLabel: "Delete announcement",
-          cancelLabel: "Keep announcement"
-        })
-        .then(function (confirmed) {
-          if (!confirmed) return;
-
-          try {
-            BSL.deleteAnnouncement(user.id, announcementId);
-            render();
-            showAlert("Announcement deleted from the public website.", "info", true);
-          } catch (error) {
-            showAlert(error.message || "The announcement could not be deleted.", "error", true);
-          }
-        });
-      return;
-    }
-
-    var closer = event.target.closest("[data-close-dialog]");
-    if (closer) {
-      var dialog = closer.closest("dialog");
-      if (dialog && typeof dialog.close === "function") dialog.close();
-    }
-  });
-
-  if (announcementDialog) {
-    announcementDialog.addEventListener("click", function (event) {
-      if (event.target === announcementDialog) announcementDialog.close();
-    });
-  }
-
-  announcementForm.addEventListener("submit", function (event) {
-    event.preventDefault();
-    clearDialogAlert(announcementForm);
-
-    var announcementId = document.getElementById("announcement-id").value;
-    var announcementInput = {
-      title: document.getElementById("announcement-title").value,
-      category: document.getElementById("announcement-category").value,
-      publishedAt: document.getElementById("announcement-date").value,
-      body: document.getElementById("announcement-body").value
-    };
-
-    try {
-      if (announcementId) {
-        BSL.updateAnnouncement(user.id, announcementId, announcementInput);
-      } else {
-        BSL.createAnnouncement(user.id, announcementInput);
+    function renderRequests() {
+      requestsList.textContent = "";
+      if (state.requests.length === 0) {
+        requestsList.appendChild(
+          emptyState("No service requests yet", "Requests filed by residents will appear here.")
+        );
+        return;
       }
 
-      announcementDialog.close();
-      render();
-      showAlert(
-        announcementId
-          ? "Announcement updated. The public announcements page now shows the new version."
-          : "Announcement published. It is now visible on the public announcements page and home page.",
-        "success",
-        true
-      );
-    } catch (error) {
-      showDialogAlert(
-        announcementForm,
-        error.message || "The announcement could not be saved."
-      );
-    }
-  });
-
-  requestsList.addEventListener("change", function (event) {
-    var select = event.target.closest("[data-request-status]");
-    if (!select) return;
-
-    var nextStatus = select.value;
-
-    try {
-      BSL.updateRequestStatus(
-        user.id,
-        select.getAttribute("data-request-status"),
-        nextStatus
-      );
-      render();
-      showAlert(
-        "Service request status changed to “" + nextStatus + "”. The resident's portal has been updated.",
-        "success",
-        true
-      );
-    } catch (error) {
-      render();
-      showAlert(error.message || "The request status could not be updated.", "error", true);
-    }
-  });
-
-  requestsList.addEventListener("click", function (event) {
-    var button = event.target.closest("[data-delete-admin-request]");
-    if (!button) return;
-
-    var requestId = button.getAttribute("data-delete-admin-request");
-    var request = BSL.listAllRequests(user.id).filter(function (item) {
-      return item.id === requestId;
-    })[0];
-    if (!request) return;
-
-    global
-      .showConfirmDialog({
-        tag: "Service request",
-        title: "Delete this service request?",
-        message:
-          "This permanently deletes the request from the database and removes it from the resident's portal. This cannot be undone.",
-        item: request.type + " · " + request.referenceNo + " · " + request.residentName,
-        confirmLabel: "Delete request",
-        cancelLabel: "Keep request"
-      })
-      .then(function (confirmed) {
-        if (!confirmed) return;
-
-        try {
-          BSL.deleteRequestAsAdmin(user.id, requestId);
-          render();
-          showAlert("Service request permanently deleted.", "success", true);
-        } catch (error) {
-          showAlert(error.message || "The service request could not be deleted.", "error", true);
-        }
+      var fragment = document.createDocumentFragment();
+      state.requests.forEach(function (request) {
+        fragment.appendChild(requestRecord(request));
       });
-  });
+      requestsList.appendChild(fragment);
+    }
 
-  concernsList.addEventListener("click", function (event) {
-    var deleteButton = event.target.closest("[data-delete-admin-concern]");
-    if (deleteButton) {
-      var concernId = deleteButton.getAttribute("data-delete-admin-concern");
-      var concern = BSL.listAllConcerns(user.id).filter(function (item) {
-        return item.id === concernId;
-      })[0];
-      if (!concern) return;
+    function renderConcerns() {
+      concernsList.textContent = "";
+      if (state.concerns.length === 0) {
+        concernsList.appendChild(
+          emptyState("No concerns yet", "Complaints, suggestions, and community reports will appear here.")
+        );
+        return;
+      }
 
+      var fragment = document.createDocumentFragment();
+      state.concerns.forEach(function (concern) {
+        fragment.appendChild(concernRecord(concern));
+      });
+      concernsList.appendChild(fragment);
+    }
+
+    function renderResidents() {
+      residentsList.textContent = "";
+      var fragment = document.createDocumentFragment();
+      state.residents.forEach(function (resident) {
+        fragment.appendChild(residentRecord(resident));
+      });
+      residentsList.appendChild(fragment);
+    }
+
+    function updateStats() {
+      var attention =
+        state.requests.filter(function (request) {
+          return request.status === "Pending";
+        }).length +
+        state.concerns.filter(function (concern) {
+          return concern.status === "Open";
+        }).length;
+
+      document.getElementById("admin-stat-residents").textContent = String(state.residents.length);
+      document.getElementById("admin-stat-requests").textContent = String(state.requests.length);
+      document.getElementById("admin-stat-concerns").textContent = String(state.concerns.length);
+      document.getElementById("admin-stat-attention").textContent = String(attention);
+      document.getElementById("admin-announcements-count").textContent = String(
+        state.announcements.length
+      );
+      document.getElementById("admin-requests-count").textContent = String(state.requests.length);
+      document.getElementById("admin-concerns-count").textContent = String(state.concerns.length);
+      document.getElementById("admin-residents-count").textContent = String(state.residents.length);
+    }
+
+    function render() {
+      var sequence = ++renderSequence;
+
+      return Promise.all([
+        call(function () {
+          return BSL.listAnnouncements();
+        }),
+        call(function () {
+          return BSL.listAllRequests(user.id);
+        }),
+        call(function () {
+          return BSL.listAllConcerns(user.id);
+        }),
+        call(function () {
+          return BSL.listResidents(user.id);
+        })
+      ])
+        .then(function (results) {
+          if (sequence !== renderSequence) return;
+          state.announcements = results[0] || [];
+          state.requests = results[1] || [];
+          state.concerns = results[2] || [];
+          state.residents = results[3] || [];
+
+          renderAnnouncements();
+          renderRequests();
+          renderConcerns();
+          renderResidents();
+          updateStats();
+          updateImportButton();
+        })
+        .catch(function (error) {
+          if (sequence !== renderSequence) return;
+          showAlert(error.message || "The dashboard could not be loaded.", "error", false);
+        });
+    }
+
+    function scheduleRefresh() {
+      if (refreshTimer) global.clearTimeout(refreshTimer);
+      refreshTimer = global.setTimeout(function () {
+        refreshTimer = null;
+        render();
+      }, 350);
+    }
+
+    /* ---------- Recent activity ---------- */
+
+    function activityRecord(activity) {
+      var article = make("article", "record activity-record");
+
+      var top = make("div", "record-top");
+      var heading = make("div", "record-heading");
+      heading.appendChild(make("h3", null, activity.description || activity.action));
+      heading.appendChild(
+        recordMeta([activity.actorName || "System", formatDateTime(activity.createdAt)])
+      );
+      top.appendChild(heading);
+
+      if (activity.entityType && activity.entityId) {
+        var view = make("button", "small-button", "View");
+        view.type = "button";
+        view.setAttribute(
+          "data-view-activity-record",
+          activity.entityType + "|" + activity.entityId
+        );
+        top.appendChild(view);
+      }
+
+      article.appendChild(top);
+      return article;
+    }
+
+    function renderActivity() {
+      activityList.textContent = "";
+      activityCount.textContent = String(state.activity.length);
+
+      if (state.activity.length === 0) {
+        activityList.appendChild(
+          emptyState(
+            "No recent activity yet",
+            "New registrations, submissions, and status changes will appear here."
+          )
+        );
+        return;
+      }
+
+      var fragment = document.createDocumentFragment();
+      state.activity.forEach(function (activity) {
+        fragment.appendChild(activityRecord(activity));
+      });
+      activityList.appendChild(fragment);
+    }
+
+    function loadActivity() {
+      return call(function () {
+        return BSL.listActivity(12);
+      })
+        .then(function (items) {
+          state.activity = items || [];
+          renderActivity();
+        })
+        .catch(function (error) {
+          cloudWarning("Recent activity could not be loaded.", error);
+        });
+    }
+
+    /* ---------- Notifications ---------- */
+
+    function renderNotifications() {
+      var unread = state.notifications.filter(function (item) {
+        return !item.read;
+      }).length;
+
+      notificationBadge.hidden = unread === 0;
+      notificationBadge.textContent = unread > 99 ? "99+" : String(unread);
+      notificationSummary.textContent = unread === 0 ? "All caught up" : unread + " unread";
+
+      notificationList.textContent = "";
+      if (state.notifications.length === 0) {
+        var empty = make("div", "notification-empty");
+        empty.appendChild(make("strong", null, "No notifications yet"));
+        empty.appendChild(
+          make("p", null, "New registrations, service requests, and concerns will appear here.")
+        );
+        notificationList.appendChild(empty);
+        return;
+      }
+
+      var fragment = document.createDocumentFragment();
+      state.notifications.forEach(function (notification) {
+        fragment.appendChild(notificationItem(notification));
+      });
+      notificationList.appendChild(fragment);
+    }
+
+    function notificationItem(notification) {
+      var item = make(
+        "div",
+        "notification-item " + (notification.read ? "is-read" : "is-unread")
+      );
+
+      var main = make("button", "notification-item-main");
+      main.type = "button";
+      main.setAttribute("data-open-notification", notification.id);
+      main.appendChild(make("span", "notification-dot"));
+
+      var text = make("span", "notification-item-main-text");
+      text.appendChild(make("span", "notification-item-title", notification.title));
+      text.appendChild(make("span", "notification-item-body", notification.body));
+      text.appendChild(
+        make("span", "notification-item-meta", formatDateTime(notification.createdAt))
+      );
+      main.appendChild(text);
+      item.appendChild(main);
+
+      var actions = make("div", "notification-item-actions");
+      var toggle = make("button", "text-button", notification.read ? "Unread" : "Read");
+      toggle.type = "button";
+      toggle.setAttribute("data-toggle-notification", notification.id);
+      toggle.setAttribute("data-next-read", notification.read ? "0" : "1");
+      actions.appendChild(toggle);
+      item.appendChild(actions);
+
+      return item;
+    }
+
+    function loadNotifications(allowSound) {
+      return call(function () {
+        return BSL.listNotifications();
+      })
+        .then(function (items) {
+          var list = items || [];
+          var known = {};
+          state.notifications.forEach(function (notification) {
+            known[notification.id] = true;
+          });
+
+          var fresh = list.filter(function (notification) {
+            return !notification.read && !known[notification.id];
+          });
+          var wasLoaded = notificationsLoaded;
+
+          state.notifications = list;
+          notificationsLoaded = true;
+          renderNotifications();
+
+          if (allowSound && wasLoaded && fresh.length && !BSL.getNotificationMuted()) {
+            playNotificationSound();
+            ringBell();
+            showNotificationToast(fresh[0]);
+          }
+        })
+        .catch(function (error) {
+          cloudWarning("Notifications could not be refreshed.", error);
+        });
+    }
+
+    function setNotificationRead(notificationId, read) {
+      state.notifications = state.notifications.map(function (notification) {
+        if (notification.id !== notificationId) return notification;
+        var copy = {};
+        Object.keys(notification).forEach(function (key) {
+          copy[key] = notification[key];
+        });
+        copy.read = !!read;
+        return copy;
+      });
+      renderNotifications();
+
+      return call(function () {
+        return BSL.markNotificationRead(notificationId, !!read);
+      }).catch(function (error) {
+        showAlert(error.message || "The notification could not be updated.", "error", false);
+        return loadNotifications(false);
+      });
+    }
+
+    function markAllNotificationsRead() {
+      notificationMarkAll.disabled = true;
+
+      state.notifications = state.notifications.map(function (notification) {
+        var copy = {};
+        Object.keys(notification).forEach(function (key) {
+          copy[key] = notification[key];
+        });
+        copy.read = true;
+        return copy;
+      });
+      renderNotifications();
+
+      call(function () {
+        return BSL.markAllNotificationsRead();
+      })
+        .then(function () {
+          return loadNotifications(false);
+        })
+        .catch(function (error) {
+          showAlert(error.message || "Notifications could not be marked as read.", "error", false);
+          return loadNotifications(false);
+        })
+        .then(function () {
+          notificationMarkAll.disabled = false;
+        });
+    }
+
+    function openNotificationPanel() {
+      notificationPanel.hidden = false;
+      notificationBell.setAttribute("aria-expanded", "true");
+      loadNotifications(false);
+    }
+
+    function closeNotificationPanel() {
+      notificationPanel.hidden = true;
+      notificationBell.setAttribute("aria-expanded", "false");
+    }
+
+    function toggleNotificationPanel() {
+      if (notificationPanel.hidden) openNotificationPanel();
+      else closeNotificationPanel();
+    }
+
+    function notificationDetailRows(notification, record) {
+      var rows = [];
+
+      if (notification.recordType === "service_request" && record) {
+        rows.push(["Resident", record.residentName]);
+        rows.push(["Request type", record.type]);
+        rows.push(["Date and time", formatDateTime(record.createdAt)]);
+        rows.push(["Status", record.status]);
+        rows.push(["Purpose", record.purpose]);
+        if (record.contactNumber) rows.push(["Contact", record.contactNumber]);
+        if (record.address) rows.push(["Address", record.address]);
+      } else if (notification.recordType === "concern" && record) {
+        rows.push(["Resident", record.residentName]);
+        rows.push(["Type of concern", record.category]);
+        rows.push(["Date and time", formatDateTime(record.createdAt)]);
+        rows.push(["Status", record.status]);
+        rows.push(["Subject", record.subject]);
+        rows.push(["Message", record.message]);
+        if (record.contact) rows.push(["Contact", record.contact]);
+      } else if (notification.recordType === "profile" && record) {
+        rows.push(["Resident", record.fullName]);
+        rows.push(["Email", record.email]);
+        rows.push(["Mobile number", record.phone || "—"]);
+        rows.push(["Address", record.address || "—"]);
+        rows.push(["Registered", formatDateTime(record.createdAt)]);
+      } else if (notification.recordType === "announcement" && record) {
+        rows.push(["Category", record.category]);
+        rows.push(["Date posted", BSL.formatDate(record.publishedAt)]);
+        rows.push(["Published by", record.authorName || "Barangay Office"]);
+      }
+
+      return rows;
+    }
+
+    function openNotificationDialog(notification) {
+      if (!notification) return;
+
+      activeNotificationId = notification.id;
+      closeNotificationPanel();
+
+      notificationDialogType.textContent =
+        NOTIFICATION_TYPE_LABELS[notification.type] ||
+        RECORD_TYPE_LABELS[notification.recordType] ||
+        "Notification";
+      notificationDialogTitle.textContent = notification.title;
+      notificationDialogTime.textContent = formatDateTime(notification.createdAt);
+      notificationDialogBody.textContent = notification.body || "";
+
+      var record = findRecord(notification.recordType, notification.recordId);
+      var rows = notificationDetailRows(notification, record);
+
+      notificationDialogDetails.textContent = "";
+      rows.forEach(function (row) {
+        var detail = make("div", "admin-detail");
+        detail.appendChild(make("span", "admin-field-label", row[0]));
+        detail.appendChild(make("span", null, row[1]));
+        notificationDialogDetails.appendChild(detail);
+      });
+      notificationDialogDetails.hidden = rows.length === 0;
+      notificationOpenRecord.hidden = !record;
+
+      if (typeof notificationDialog.showModal === "function") {
+        if (!notificationDialog.open) notificationDialog.showModal();
+      } else {
+        notificationDialog.setAttribute("open", "");
+      }
+
+      if (!notification.read) {
+        setNotificationRead(notification.id, true);
+      }
+    }
+
+    function closeNotificationDialog() {
+      if (!notificationDialog) return;
+      if (typeof notificationDialog.close === "function") {
+        notificationDialog.close();
+      } else {
+        notificationDialog.removeAttribute("open");
+      }
+    }
+
+    function focusRecord(recordType, recordId) {
+      var element = document.getElementById(recordElementId(recordType, recordId));
+      if (!element) {
+        showAlert(
+          "The related record is not on this page right now. It may have been deleted.",
+          "info",
+          false
+        );
+        return;
+      }
+
+      closeNotificationPanel();
+      element.scrollIntoView({ behavior: "smooth", block: "center" });
+      element.classList.add("is-highlighted");
+
+      global.setTimeout(function () {
+        element.classList.remove("is-highlighted");
+      }, 4000);
+
+      var focusable = element.querySelector("select, button, textarea, a");
+      if (focusable) {
+        try {
+          focusable.focus({ preventScroll: true });
+        } catch (error) {
+          /* Older browsers may not support the options object. */
+        }
+      }
+    }
+
+    function renderMuteButton() {
+      var muted = BSL.getNotificationMuted();
+      notificationMute.textContent = muted ? "Unmute sound" : "Mute sound";
+      notificationMute.setAttribute("aria-pressed", muted ? "true" : "false");
+    }
+
+    function unlockAudio() {
+      try {
+        var Context = global.AudioContext || global.webkitAudioContext;
+        if (!Context) return;
+        if (!audioContext) audioContext = new Context();
+        if (audioContext.state === "suspended") audioContext.resume();
+      } catch (error) {
+        /* Audio is optional. */
+      }
+    }
+
+    function playNotificationSound() {
+      if (BSL.getNotificationMuted()) return;
+
+      try {
+        var Context = global.AudioContext || global.webkitAudioContext;
+        if (!Context) return;
+        if (!audioContext) audioContext = new Context();
+        if (audioContext.state === "suspended") audioContext.resume();
+
+        var start = audioContext.currentTime;
+        [880, 1174].forEach(function (frequency, index) {
+          var oscillator = audioContext.createOscillator();
+          var gain = audioContext.createGain();
+          var at = start + index * 0.16;
+
+          oscillator.type = "sine";
+          oscillator.frequency.value = frequency;
+          gain.gain.setValueAtTime(0.0001, at);
+          gain.gain.exponentialRampToValueAtTime(0.12, at + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.28);
+
+          oscillator.connect(gain);
+          gain.connect(audioContext.destination);
+          oscillator.start(at);
+          oscillator.stop(at + 0.3);
+        });
+      } catch (error) {
+        /* Sound is optional. */
+      }
+    }
+
+    function ringBell() {
+      notificationBell.classList.add("is-ringing");
+      global.setTimeout(function () {
+        notificationBell.classList.remove("is-ringing");
+      }, 1200);
+    }
+
+    function removeNotificationToast() {
+      var existing = document.querySelector(".notification-toast");
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+    }
+
+    function showNotificationToast(notification) {
+      removeNotificationToast();
+
+      var toast = make("div", "notification-toast");
+      toast.setAttribute("role", "status");
+
+      var main = make("button", "notification-toast-main");
+      main.type = "button";
+      main.appendChild(make("span", "notification-toast-label", "New notification"));
+      main.appendChild(make("strong", "notification-toast-title", notification.title));
+      main.appendChild(make("span", "notification-toast-body", notification.body));
+      main.appendChild(
+        make("span", "notification-toast-time", formatDateTime(notification.createdAt))
+      );
+      main.addEventListener("click", function () {
+        removeNotificationToast();
+        openNotificationDialog(notification);
+      });
+
+      var close = make("button", "notification-toast-close", "×");
+      close.type = "button";
+      close.setAttribute("aria-label", "Dismiss notification");
+      close.addEventListener("click", removeNotificationToast);
+
+      toast.appendChild(main);
+      toast.appendChild(close);
+      document.body.appendChild(toast);
+
+      global.setTimeout(function () {
+        if (toast.parentNode) toast.parentNode.removeChild(toast);
+      }, 8000);
+    }
+
+    /* ---------- Local record import ---------- */
+
+    function localRecordCount() {
+      try {
+        var raw = global.localStorage.getItem("bsl.db.v1");
+        if (!raw) return 0;
+        var snapshot = JSON.parse(raw);
+        if (!snapshot) return 0;
+        return (
+          (snapshot.users || []).length +
+          (snapshot.requests || []).length +
+          (snapshot.concerns || []).length +
+          (snapshot.announcements || []).length
+        );
+      } catch (error) {
+        return 0;
+      }
+    }
+
+    function updateImportButton() {
+      if (!importButton) return;
+
+      if (!BSL.isCloud || typeof BSL.migrateLocalData !== "function") {
+        importButton.hidden = true;
+        return;
+      }
+
+      var alreadyImported = false;
+      try {
+        alreadyImported = global.localStorage.getItem(importedMarkerKey) === "1";
+      } catch (error) {
+        alreadyImported = false;
+      }
+
+      var count = alreadyImported ? 0 : localRecordCount();
+      importButton.hidden = count === 0;
+      importButton.textContent =
+        "Import " + count + " local record" + (count === 1 ? "" : "s");
+    }
+
+    function importLocalRecords() {
       global
         .showConfirmDialog({
-          tag: "Concern",
-          title: "Delete this concern?",
+          tag: "Local records",
+          title: "Import this browser's records?",
           message:
-            "This permanently deletes the concern from the database and removes it from the resident's portal. This cannot be undone.",
-          item: concern.subject + " · " + concern.referenceNo + " · " + concern.residentName,
-          confirmLabel: "Delete concern",
-          cancelLabel: "Keep concern"
+            "Resident accounts, requests, concerns, and announcements saved in this browser will be copied to the centralized database. Existing records are skipped, so it is safe to run once.",
+          item: localRecordCount() + " local record(s)",
+          confirmLabel: "Import records",
+          cancelLabel: "Not now"
         })
         .then(function (confirmed) {
           if (!confirmed) return;
 
-          try {
-            BSL.deleteConcernAsAdmin(user.id, concernId);
-            render();
-            showAlert("Concern permanently deleted.", "success", true);
-          } catch (error) {
-            showAlert(error.message || "The concern could not be deleted.", "error", true);
-          }
+          importButton.disabled = true;
+          importButton.textContent = "Importing…";
+
+          call(function () {
+            return BSL.migrateLocalData();
+          })
+            .then(function (summary) {
+              try {
+                global.localStorage.setItem(importedMarkerKey, "1");
+              } catch (error) {
+                /* The import still succeeded. */
+              }
+              showAlert(
+                "Import complete: " +
+                  summary.users +
+                  " account(s), " +
+                  summary.requests +
+                  " request(s), " +
+                  summary.concerns +
+                  " concern(s), and " +
+                  summary.announcements +
+                  " announcement(s).",
+                "success",
+                true
+              );
+              return Promise.all([render(), loadActivity(), loadNotifications(false)]);
+            })
+            .catch(function (error) {
+              showAlert(error.message || "The local records could not be imported.", "error", true);
+            })
+            .then(function () {
+              importButton.disabled = false;
+              updateImportButton();
+            });
         });
-      return;
     }
 
-    var button = event.target.closest("[data-save-concern]");
-    if (!button) return;
+    /* ---------- Realtime ---------- */
 
-    var concernId = button.getAttribute("data-save-concern");
-    var container = button.closest(".admin-record");
-    var statusSelect = container.querySelector("[data-concern-status]");
-    var responseField = container.querySelector("[data-concern-response]");
+    function setLiveStatus(mode) {
+      if (!liveStatus || !liveStatusText) return;
 
-    try {
-      BSL.updateConcernStatus(
-        user.id,
-        concernId,
-        statusSelect.value,
-        responseField.value
-      );
-      render();
-      showAlert(
-        "Concern updated. The resident can now see the new status and response in their portal.",
-        "success",
-        true
-      );
-    } catch (error) {
-      showAlert(error.message || "The concern could not be updated.", "error", true);
+      var config = global.BSL_SUPABASE || {};
+      if (!BSL.isCloud || config.showConnectionStatus === false) {
+        liveStatus.hidden = true;
+        return;
+      }
+
+      var labels = {
+        live: "Live · updates sync automatically",
+        connecting: "Connecting to live updates…",
+        offline: "Live updates reconnecting…",
+        local: "Local browser mode"
+      };
+
+      liveStatus.hidden = false;
+      liveStatus.className = "live-status live-" + mode;
+      liveStatusText.textContent = labels[mode] || labels.connecting;
     }
-  });
 
-  residentsList.addEventListener("click", function (event) {
-    var button = event.target.closest("[data-set-role]");
-    if (!button) return;
+    function startRealtime() {
+      if (!BSL.isCloud || typeof BSL.subscribeRealtime !== "function") {
+        setLiveStatus("local");
+        return;
+      }
 
-    var targetId = button.getAttribute("data-set-role");
-    var nextRole = button.getAttribute("data-next-role");
-    var residentName = button
-      .closest(".admin-record")
-      .querySelector("h3")
-      .textContent.replace(/\s*(Administrator|Resident)\s*$/, "")
-      .trim();
+      setLiveStatus("connecting");
 
-    var isPromotion = nextRole === "admin";
+      BSL.subscribeRealtime("admin", {
+        tables: [
+          { table: "notifications", filter: "audience=eq.admin" },
+          { table: "notification_reads", filter: "user_id=eq." + user.id },
+          { table: "service_requests" },
+          { table: "concerns" },
+          { table: "profiles" },
+          { table: "announcements" },
+          { table: "activity_logs" }
+        ],
+        onChange: function (payload, table) {
+          if (table === "notifications") {
+            loadNotifications(true);
+            return;
+          }
+          if (table === "notification_reads") {
+            loadNotifications(false);
+            return;
+          }
+          if (table === "activity_logs") {
+            loadActivity();
+            scheduleRefresh();
+            return;
+          }
+          loadActivity();
+          scheduleRefresh();
+        },
+        onStatus: function (status) {
+          if (status === "SUBSCRIBED") {
+            setLiveStatus("live");
+          } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+            setLiveStatus("offline");
+          } else {
+            setLiveStatus("connecting");
+          }
+        }
+      });
+    }
 
-    global
-      .showConfirmDialog({
-        tag: isPromotion ? "Administrator access" : "Resident account",
-        title: isPromotion ? "Give administrator access?" : "Remove administrator access?",
-        message: isPromotion
-          ? "This lets " +
-            residentName +
-            " manage all residents, requests, concerns, and announcements."
-          : "This removes " +
-            residentName +
-            "'s access to the admin panel and administrator tools.",
-        item: residentName,
-        confirmLabel: isPromotion ? "Make admin" : "Remove admin",
-        cancelLabel: "Keep current role"
+    function refreshEverything() {
+      return Promise.all([render(), loadActivity(), loadNotifications(false)]);
+    }
+
+    /* ---------- Announcement dialog ---------- */
+
+    function openAnnouncementDialog(announcementId) {
+      announcementForm.reset();
+      clearDialogAlert(announcementForm);
+
+      var idField = document.getElementById("announcement-id");
+      idField.value = "";
+      document.getElementById("announcement-date").value = todayValue();
+      document.getElementById("announcement-dialog-title").textContent = "New announcement";
+      document.getElementById("announcement-submit").textContent = "Publish announcement";
+
+      if (announcementId) {
+        var announcement = findAnnouncement(announcementId);
+        if (!announcement) {
+          showAlert("That announcement could not be found.", "error", true);
+          return;
+        }
+
+        idField.value = announcement.id;
+        document.getElementById("announcement-title").value = announcement.title;
+        document.getElementById("announcement-category").value = announcement.category;
+        document.getElementById("announcement-date").value = announcement.publishedAt;
+        document.getElementById("announcement-body").value = announcement.body;
+        document.getElementById("announcement-dialog-title").textContent = "Edit announcement";
+        document.getElementById("announcement-submit").textContent = "Save changes";
+      }
+
+      if (typeof announcementDialog.showModal === "function") {
+        announcementDialog.showModal();
+      } else {
+        announcementDialog.setAttribute("open", "");
+      }
+      document.getElementById("announcement-title").focus();
+    }
+
+    /* ---------- Header ---------- */
+
+    function updateHeader() {
+      document.getElementById("admin-name").textContent = user.fullName;
+      document.getElementById("admin-email").textContent = user.email;
+      document.getElementById("admin-initials").textContent = initialsOf(user);
+    }
+
+    updateHeader();
+
+    /* ---------- Events ---------- */
+
+    document.addEventListener("click", function (event) {
+      var notificationOpen = event.target.closest("[data-open-notification]");
+      if (notificationOpen) {
+        var notification = findNotification(notificationOpen.getAttribute("data-open-notification"));
+        if (notification) openNotificationDialog(notification);
+        return;
+      }
+
+      var notificationToggle = event.target.closest("[data-toggle-notification]");
+      if (notificationToggle) {
+        setNotificationRead(
+          notificationToggle.getAttribute("data-toggle-notification"),
+          notificationToggle.getAttribute("data-next-read") === "1"
+        );
+        return;
+      }
+
+      var closeNotification = event.target.closest("[data-close-notification-dialog]");
+      if (closeNotification) {
+        closeNotificationDialog();
+        return;
+      }
+
+      var activityView = event.target.closest("[data-view-activity-record]");
+      if (activityView) {
+        var parts = activityView.getAttribute("data-view-activity-record").split("|");
+        focusRecord(parts[0], parts[1]);
+        return;
+      }
+
+      var opener = event.target.closest("[data-open-announcement-dialog]");
+      if (opener) {
+        openAnnouncementDialog();
+        return;
+      }
+
+      var editButton = event.target.closest("[data-edit-announcement]");
+      if (editButton) {
+        openAnnouncementDialog(editButton.getAttribute("data-edit-announcement"));
+        return;
+      }
+
+      var deleteButton = event.target.closest("[data-delete-announcement]");
+      if (deleteButton) {
+        var announcementId = deleteButton.getAttribute("data-delete-announcement");
+        var announcement = findAnnouncement(announcementId);
+        if (!announcement) return;
+
+        global
+          .showConfirmDialog({
+            tag: "Announcement",
+            title: "Delete this announcement?",
+            message:
+              "This removes it from the public home page and announcements page. This cannot be undone.",
+            item: announcement.title,
+            confirmLabel: "Delete announcement",
+            cancelLabel: "Keep announcement"
+          })
+          .then(function (confirmed) {
+            if (!confirmed) return;
+
+            call(function () {
+              return BSL.deleteAnnouncement(user.id, announcementId);
+            })
+              .then(function () {
+                return refreshEverything();
+              })
+              .then(function () {
+                showAlert("Announcement deleted from the public website.", "info", true);
+              })
+              .catch(function (error) {
+                showAlert(
+                  error.message || "The announcement could not be deleted.",
+                  "error",
+                  true
+                );
+              });
+          });
+        return;
+      }
+
+      var closer = event.target.closest("[data-close-dialog]");
+      if (closer) {
+        var dialog = closer.closest("dialog");
+        if (dialog && typeof dialog.close === "function") dialog.close();
+      }
+    });
+
+    notificationBell.addEventListener("click", function (event) {
+      event.stopPropagation();
+      unlockAudio();
+      toggleNotificationPanel();
+    });
+
+    document.addEventListener("click", function (event) {
+      if (!notificationPanel.hidden && !event.target.closest(".notification-wrap")) {
+        closeNotificationPanel();
+      }
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !notificationPanel.hidden) {
+        closeNotificationPanel();
+      }
+    });
+
+    notificationMute.addEventListener("click", function () {
+      BSL.setNotificationMuted(!BSL.getNotificationMuted());
+      renderMuteButton();
+      if (!BSL.getNotificationMuted()) {
+        unlockAudio();
+        playNotificationSound();
+      }
+    });
+
+    notificationMarkAll.addEventListener("click", markAllNotificationsRead);
+
+    if (notificationDialog) {
+      notificationDialog.addEventListener("click", function (event) {
+        if (event.target === notificationDialog) closeNotificationDialog();
+      });
+    }
+
+    notificationOpenRecord.addEventListener("click", function () {
+      var notification = findNotification(activeNotificationId);
+      if (!notification) return;
+      closeNotificationDialog();
+      focusRecord(notification.recordType, notification.recordId);
+    });
+
+    if (announcementDialog) {
+      announcementDialog.addEventListener("click", function (event) {
+        if (event.target === announcementDialog) announcementDialog.close();
+      });
+    }
+
+    announcementForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      clearDialogAlert(announcementForm);
+
+      var announcementId = document.getElementById("announcement-id").value;
+      var announcementInput = {
+        title: document.getElementById("announcement-title").value,
+        category: document.getElementById("announcement-category").value,
+        publishedAt: document.getElementById("announcement-date").value,
+        body: document.getElementById("announcement-body").value
+      };
+
+      var submitButton = document.getElementById("announcement-submit");
+      var submitLabel = submitButton.textContent;
+      submitButton.disabled = true;
+      submitButton.textContent = "Saving…";
+
+      call(function () {
+        if (announcementId) {
+          return BSL.updateAnnouncement(user.id, announcementId, announcementInput);
+        }
+        return BSL.createAnnouncement(user.id, announcementInput);
       })
-      .then(function (confirmed) {
-        if (!confirmed) return;
-
-        try {
-          BSL.setUserRole(user.id, targetId, nextRole);
-          render();
+        .then(function () {
+          announcementDialog.close();
+          return refreshEverything();
+        })
+        .then(function () {
           showAlert(
-            isPromotion
-              ? residentName + " is now an administrator."
-              : residentName + " is now a resident account.",
+            announcementId
+              ? "Announcement updated. The public announcements page now shows the new version."
+              : "Announcement published. It is now visible on the public announcements page and home page.",
             "success",
             true
           );
-        } catch (error) {
-          showAlert(error.message || "The account role could not be changed.", "error", true);
-        }
+        })
+        .catch(function (error) {
+          showDialogAlert(
+            announcementForm,
+            error.message || "The announcement could not be saved."
+          );
+        })
+        .then(function () {
+          submitButton.disabled = false;
+          submitButton.textContent = submitLabel;
+        });
+    });
+
+    requestsList.addEventListener("change", function (event) {
+      var select = event.target.closest("[data-request-status]");
+      if (!select) return;
+
+      var nextStatus = select.value;
+      var requestId = select.getAttribute("data-request-status");
+      select.disabled = true;
+
+      call(function () {
+        return BSL.updateRequestStatus(user.id, requestId, nextStatus);
+      })
+        .then(function () {
+          return refreshEverything();
+        })
+        .then(function () {
+          showAlert(
+            "Service request status changed to “" +
+              nextStatus +
+              "”. The resident's portal has been updated.",
+            "success",
+            true
+          );
+        })
+        .catch(function (error) {
+          select.disabled = false;
+          showAlert(error.message || "The request status could not be updated.", "error", true);
+          return render();
+        });
+    });
+
+    requestsList.addEventListener("click", function (event) {
+      var button = event.target.closest("[data-delete-admin-request]");
+      if (!button) return;
+
+      var requestId = button.getAttribute("data-delete-admin-request");
+      var request =
+        state.requests.filter(function (item) {
+          return item.id === requestId;
+        })[0] || null;
+      if (!request) return;
+
+      global
+        .showConfirmDialog({
+          tag: "Service request",
+          title: "Delete this service request?",
+          message:
+            "This permanently deletes the request from the database and removes it from the resident's portal. This cannot be undone.",
+          item: request.type + " · " + request.referenceNo + " · " + request.residentName,
+          confirmLabel: "Delete request",
+          cancelLabel: "Keep request"
+        })
+        .then(function (confirmed) {
+          if (!confirmed) return;
+
+          call(function () {
+            return BSL.deleteRequestAsAdmin(user.id, requestId);
+          })
+            .then(function () {
+              return refreshEverything();
+            })
+            .then(function () {
+              showAlert("Service request permanently deleted.", "success", true);
+            })
+            .catch(function (error) {
+              showAlert(error.message || "The service request could not be deleted.", "error", true);
+            });
+        });
+    });
+
+    concernsList.addEventListener("click", function (event) {
+      var deleteButton = event.target.closest("[data-delete-admin-concern]");
+      if (deleteButton) {
+        var concernId = deleteButton.getAttribute("data-delete-admin-concern");
+        var concern =
+          state.concerns.filter(function (item) {
+            return item.id === concernId;
+          })[0] || null;
+        if (!concern) return;
+
+        global
+          .showConfirmDialog({
+            tag: "Concern",
+            title: "Delete this concern?",
+            message:
+              "This permanently deletes the concern from the database and removes it from the resident's portal. This cannot be undone.",
+            item: concern.subject + " · " + concern.referenceNo + " · " + concern.residentName,
+            confirmLabel: "Delete concern",
+            cancelLabel: "Keep concern"
+          })
+          .then(function (confirmed) {
+            if (!confirmed) return;
+
+            call(function () {
+              return BSL.deleteConcernAsAdmin(user.id, concernId);
+            })
+              .then(function () {
+                return refreshEverything();
+              })
+              .then(function () {
+                showAlert("Concern permanently deleted.", "success", true);
+              })
+              .catch(function (error) {
+                showAlert(error.message || "The concern could not be deleted.", "error", true);
+              });
+          });
+        return;
+      }
+
+      var button = event.target.closest("[data-save-concern]");
+      if (!button) return;
+
+      var saveConcernId = button.getAttribute("data-save-concern");
+      var container = button.closest(".admin-record");
+      var statusSelect = container.querySelector("[data-concern-status]");
+      var responseField = container.querySelector("[data-concern-response]");
+
+      button.disabled = true;
+      button.textContent = "Saving…";
+
+      call(function () {
+        return BSL.updateConcernStatus(
+          user.id,
+          saveConcernId,
+          statusSelect.value,
+          responseField.value
+        );
+      })
+        .then(function () {
+          return refreshEverything();
+        })
+        .then(function () {
+          showAlert(
+            "Concern updated. The resident can now see the new status and response in their portal.",
+            "success",
+            true
+          );
+        })
+        .catch(function (error) {
+          button.disabled = false;
+          button.textContent = "Save concern update";
+          showAlert(error.message || "The concern could not be updated.", "error", true);
+        });
+    });
+
+    residentsList.addEventListener("click", function (event) {
+      var button = event.target.closest("[data-set-role]");
+      if (!button) return;
+
+      var targetId = button.getAttribute("data-set-role");
+      var nextRole = button.getAttribute("data-next-role");
+      var residentName = button
+        .closest(".admin-record")
+        .querySelector("h3")
+        .textContent.replace(/\s*(Administrator|Resident)\s*$/, "")
+        .trim();
+
+      var isPromotion = nextRole === "admin";
+
+      global
+        .showConfirmDialog({
+          tag: isPromotion ? "Administrator access" : "Resident account",
+          title: isPromotion ? "Give administrator access?" : "Remove administrator access?",
+          message: isPromotion
+            ? "This lets " +
+              residentName +
+              " manage all residents, requests, concerns, and announcements."
+            : "This removes " +
+              residentName +
+              "'s access to the admin panel and administrator tools.",
+          item: residentName,
+          confirmLabel: isPromotion ? "Make admin" : "Remove admin",
+          cancelLabel: "Keep current role"
+        })
+        .then(function (confirmed) {
+          if (!confirmed) return;
+
+          button.disabled = true;
+
+          call(function () {
+            return BSL.setUserRole(user.id, targetId, nextRole);
+          })
+            .then(function () {
+              return refreshEverything();
+            })
+            .then(function () {
+              showAlert(
+                isPromotion
+                  ? residentName + " is now an administrator."
+                  : residentName + " is now a resident account.",
+                "success",
+                true
+              );
+            })
+            .catch(function (error) {
+              button.disabled = false;
+              showAlert(error.message || "The account role could not be changed.", "error", true);
+            });
+        });
+    });
+
+    if (importButton) {
+      importButton.addEventListener("click", importLocalRecords);
+    }
+
+    document.getElementById("admin-logout").addEventListener("click", function () {
+      loggingOut = true;
+      call(function () {
+        return BSL.logout();
+      }).then(function () {
+        global.location.href = "index.html";
       });
-  });
+    });
 
-  document.getElementById("admin-logout").addEventListener("click", function () {
-    BSL.logout();
-    global.location.href = "index.html";
-  });
+    if (typeof BSL.onAuthChange === "function") {
+      BSL.onAuthChange(function (profile) {
+        if (!profile) {
+          if (!loggingOut) global.location.replace("login.html?next=admin.html");
+          return;
+        }
 
-  render();
+        user = profile;
+        updateHeader();
 
-  var flash = BSL.consumeFlash();
-  if (flash && flash.message) {
-    showAlert(flash.message, flash.type || "info", false);
+        if (user.role !== "admin") {
+          BSL.flash("Administrator access is required to open the admin panel.", "error");
+          global.location.replace("portal.html");
+          return;
+        }
+
+        render();
+        loadNotifications(false);
+      });
+    }
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) return;
+      loadNotifications(true);
+      loadActivity();
+      render();
+    });
+
+    renderMuteButton();
+    updateImportButton();
+    updateHeader();
+
+    refreshEverything().then(startRealtime);
+
+    global.setInterval(function () {
+      if (document.hidden) return;
+      loadNotifications(true);
+      loadActivity();
+      render();
+    }, 45000);
+
+    var flash = BSL.consumeFlash();
+    if (flash && flash.message) {
+      showAlert(flash.message, flash.type || "info", false);
+    }
+  }
+
+  if (BSL.ready && typeof BSL.ready.then === "function") {
+    BSL.ready.then(startAdminPage, startAdminPage);
+  } else {
+    startAdminPage();
   }
 })(window);

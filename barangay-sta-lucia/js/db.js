@@ -1,20 +1,21 @@
 /* ============================================================
    Barangay Sta. Lucia — Resident database & authentication
    ------------------------------------------------------------
-   This file is the single data layer for the site. It uses
-   Supabase as the centralized cloud database, replacing
-   browser localStorage. All data is synchronized in real-time
-   across all devices and browsers.
+   This file is the single data layer for the site. It stores
+   three related "tables" in localStorage:
+
+     users    -> resident accounts (PBKDF2-hashed passwords)
+     requests -> service requests filed by residents
+     concerns -> concerns filed by residents
 
    Passwords are never stored in plain text. This is a
-   front-end database intended for multi-user, cross-device use;
-   see Supabase dashboard for RLS policies.
-
+   front-end-only database intended for a self-contained demo;
+   see README-PORTAL.md before using it for real resident data.
    ============================================================ */
 (function (global) {
   "use strict";
 
-  var DB_KEY = "bsl.db.v1"; // kept for reference/compatibility
+  var DB_KEY = "bsl.db.v1";
   var SESSION_KEY = "bsl.session.v1";
   var FLASH_KEY = "bsl.flash.v1";
   var DRAFT_PREFIX = "bsl.draft.v1.";
@@ -23,53 +24,44 @@
   var SESSION_SHORT_MS = 12 * 60 * 60 * 1000; // 12 hours
   var DRAFT_MAX_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours
 
-  var REQUEST_STATUSES = ["Pending", "Under Review", "In Progress", "Approved", "Resolved", "Rejected"];
-  var CONCERN_STATUSES = ["Open", "Under Review", "Resolved", "Rejected"];
+  var REQUEST_STATUSES = [
+    "Pending",
+    "Under Review",
+    "Approved",
+    "In Progress",
+    "Processing",
+    "Ready for Pickup",
+    "Completed",
+    "Resolved",
+    "Rejected"
+  ];
+  var CONCERN_STATUSES = [
+    "Open",
+    "Under Review",
+    "In Review",
+    "Approved",
+    "In Progress",
+    "Resolved",
+    "Closed",
+    "Rejected"
+  ];
   var ANNOUNCEMENT_CATEGORIES = ["General", "Events", "Services", "Emergency", "Community"];
 
-  // ============= SUPABASE CONFIGURATION =============
-  // TODO: Replace these with your actual Supabase project credentials
-  // Do not expose service-role keys in frontend code - use anon key only
-  var SUPABASE_URL = "https://hpavgffzedadbwvgthuy.supabase.co";
-  var SUPABASE_ANON_KEY = "sb_publishable_Q0Tz4yP_wXnylRyxMw62Kw_PJgzMhv8";
+  // The default barangay administrator for this demo build. The password is
+  // documented in README-PORTAL.md and is never stored in plain text here.
+  var DEFAULT_ADMIN_SEED = "nikkolai-v1";
+  var DEFAULT_ADMIN = {
+    email: "nikkolai@gmail.com",
+    firstName: "Nikkolai",
+    lastName: "Pabalate",
+    phone: "09935503423",
+    address: "Barangay Sta. Lucia, Santa Ana, Pampanga",
+    passwordHash: "1116ac4f24570daca2a435acb0714c288e6dd825327e250c8600cfe5d1682a0a",
+    passwordSalt: "afac270b374893936898f9aa8ec770f7",
+    passwordIterations: 150000
+  };
 
-  var supabase = null;
   var storageOk = null;
-
-  // Initialize Supabase client
-  function initSupabase() {
-    if (global.supabase) return global.supabase;
-
-    try {
-      // Dynamic import to avoid errors if supabase package not available
-      // In production, include the Supabase SDK script in HTML
-      if (global.supabasejs) {
-        supabase = global.supabasejs.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-      } else {
-        // Fallback: create minimal client object for compatibility
-        supabase = {
-          from: function(table) {
-            return {
-              select: function(cols, opts) {
-                return { single: function(cb) { cb(null, []); }, maybeSingle: function(cb) { cb(null, null); }, order: function(cb) { cb(null, []); } };
-              },
-              insert: function(data) { return { select: function(cols, cb) { cb(null, []); } }; },
-              update: function(data) { return { eq: function(col, cb) { cb(null, []); } }; },
-              delete: function(cond) { return { eq: function(col, cb) { cb(null, []); } }; },
-              on: function(event, cb) { return { subscribe: function() {} }; },
-              eq: function() { return this; },
-              single: function(cb) { cb(null, null); }
-            };
-          }
-        };
-      }
-      return supabase;
-    } catch (error) {
-      console.warn("Supabase client not available, falling back to local storage", error);
-      storageOk = false;
-      return null;
-    }
-  }
 
   function storageAvailable() {
     if (storageOk !== null) return storageOk;
@@ -84,29 +76,15 @@
     return storageOk;
   }
 
-  // ============= DATABASE OPERATIONS =============
-
   function ensureStorage() {
-    // Initialize Supabase if not already done
-    initSupabase();
-    // If Supabase is available, no local storage needed
-    // If not, fall back to local storage
-    return storageAvailable();
+    if (!storageAvailable()) {
+      throw new Error(
+        "This browser has blocked local storage. Allow site data for this page, then reload. If you opened the file directly, try serving it over HTTP (for example with XAMPP)."
+      );
+    }
   }
 
   function readJson(key, fallback) {
-    // Try Supabase first, fall back to localStorage
-    try {
-      var client = initSupabase();
-      if (client) {
-        // For compatibility - Supabase doesn't store arbitrary JSON like this
-        // We'll handle data through specific functions
-        return fallback;
-      }
-    } catch (error) {
-      // Supabase not available, use localStorage
-    }
-
     try {
       var raw = global.localStorage.getItem(key);
       if (!raw) return fallback;
@@ -117,22 +95,6 @@
   }
 
   function writeJson(key, value) {
-    // Try Supabase first
-    try {
-      var client = initSupabase();
-      if (client) {
-        // Store in Supabase - we use a special handling for database state
-        // For now, also maintain localStorage fallback
-        var storageOk = storageAvailable();
-        if (storageOk) {
-          global.localStorage.setItem(key, JSON.stringify(value));
-        }
-        return;
-      }
-    } catch (error) {
-      // Supabase not available, use localStorage
-    }
-
     ensureStorage();
     try {
       global.localStorage.setItem(key, JSON.stringify(value));
@@ -152,8 +114,6 @@
       counters: { user: 0, request: 0, concern: 0, announcement: 0 }
     };
   }
-
-  // ============= ANNOUNCEMENTS =============
 
   function seedAnnouncements() {
     var seeds = [
@@ -258,53 +218,6 @@
   }
 
   function getDatabase() {
-    var database;
-
-    // Try to get from Supabase
-    var client = initSupabase();
-    if (client) {
-      // Get data from Supabase tables
-      // We'll handle this through specific functions
-      // For now, fall back to localStorage migration
-      try {
-        var stored = readJson(DB_KEY, null);
-        if (stored && typeof stored === "object") {
-          database = emptyDatabase();
-          database.users = Array.isArray(stored.users) ? stored.users : [];
-          database.requests = Array.isArray(stored.requests) ? stored.requests : [];
-          database.concerns = Array.isArray(stored.concerns) ? stored.concerns : [];
-
-          var announcementsMissing = !Array.isArray(stored.announcements);
-          database.announcements = announcementsMissing
-            ? seedAnnouncements()
-            : stored.announcements;
-
-          var counters = stored.counters && typeof stored.counters === "object" ? stored.counters : {};
-          database.counters.user = Math.max(Number(counters.user) || 0, database.users.length);
-          database.counters.request = Math.max(Number(counters.request) || 0, database.requests.length);
-          database.counters.concern = Math.max(Number(counters.concern) || 0, database.concerns.length);
-          database.counters.announcement = Math.max(
-            Number(counters.announcement) || 0,
-            database.announcements.length
-          );
-
-          // Migrate default admin if needed
-          var seededAdmin = ensureDefaultAdmin(database);
-          if (seededAdmin && storageAvailable()) {
-            try {
-              saveDatabase(database);
-            } catch (error) {
-              // ignore
-            }
-          }
-          return database;
-        }
-      } catch (error) {
-        // Supabase error, fall through to local storage
-      }
-    }
-
-    // Fall back to localStorage
     var stored = readJson(DB_KEY, null);
     var database;
 
@@ -318,6 +231,9 @@
       database.requests = Array.isArray(stored.requests) ? stored.requests : [];
       database.concerns = Array.isArray(stored.concerns) ? stored.concerns : [];
 
+      // Older databases do not have an announcements table yet. Seed it in
+      // memory; it is written on the next save. An intentionally empty
+      // announcements array is respected (deleting all does not re-seed).
       var announcementsMissing = !Array.isArray(stored.announcements);
       database.announcements = announcementsMissing
         ? seedAnnouncements()
@@ -333,12 +249,15 @@
       );
     }
 
+    // Existing browser databases are migrated once so the default
+    // administrator is available without a first-resident setup step.
     var seededAdmin = ensureDefaultAdmin(database);
     if (seededAdmin && storageAvailable()) {
       try {
         saveDatabase(database);
       } catch (error) {
-        // ignore
+        // The seeded account still works for this page view; the next
+        // successful write will persist it.
       }
     }
 
@@ -346,47 +265,8 @@
   }
 
   function saveDatabase(database) {
-    // Save to both Supabase and localStorage for compatibility
-    try {
-      var client = initSupabase();
-      if (client) {
-        // Upsert database state to Supabase
-        // We store it as a special "settings" entry
-        client.from("database_state").upsert({
-          key: "bsl_db_v1",
-          data: JSON.stringify(database),
-          updatedAt: new Date().toISOString()
-        }).then(function() {
-          // Also save to localStorage for fallback
-          try {
-            global.localStorage.setItem(DB_KEY, JSON.stringify(database));
-          } catch (error) {
-            // ignore localStorage errors
-          }
-        }).catch(function(err) {
-          // If Supabase upsert fails, fall back to localStorage only
-          try {
-            global.localStorage.setItem(DB_KEY, JSON.stringify(database));
-          } catch (error2) {
-            // ignore
-          }
-        });
-        return;
-      }
-    } catch (error) {
-      // Supabase not available
-    }
-
-    // Fall back to localStorage only
-    ensureStorage();
-    try {
-      global.localStorage.setItem(DB_KEY, JSON.stringify(database));
-    } catch (error) {
-      throw new Error("The resident database could not save your data. Browser storage may be full.");
-    }
+    writeJson(DB_KEY, database);
   }
-
-  // ============= AUTHENTICATION & USER MANAGEMENT =============
 
   function nowIso() {
     return new Date().toISOString();
@@ -518,8 +398,6 @@
     return null;
   }
 
-  // ============= USER REGISTRATION =============
-
   function registerUser(input) {
     ensureStorage();
 
@@ -574,72 +452,8 @@
 
       database.users.push(user);
       saveDatabase(database);
-
-      // === REAL-TIME NOTIFICATION TO ADMINS ===
-      // Notify all admin subscribers about new user
-      try {
-        notifyAdminsAboutNewUser(user);
-      } catch (error) {
-        // Non-critical - notification failure won't break registration
-        console.log("Notification error (non-fatal):", error.message);
-      }
-
       return publicUser(user);
     });
-  }
-
-  // Real-time notification to admins about new user
-  function notifyAdminsAboutNewUser(newUser) {
-    // This will be enhanced with real-time subscriptions
-    // For now, we'll store a notification record
-    var database = getDatabase();
-
-    var notification = {
-      id: "notif_" + Date.now() + "_" + randomHex(4),
-      type: "new_user",
-      title: "New resident registered",
-      message: newUser.firstName + " " + newUser.lastName + " has just created an account.",
-      relatedId: newUser.id,
-      relatedType: "user",
-      status: "unread",
-      createdAt: nowIso()
-    };
-
-    // Try to save to Supabase notifications table, or localStorage fallback
-    try {
-      var client = initSupabase();
-      if (client) {
-        // Try to insert notification
-        client.from("notifications").insert({
-          id: notification.id,
-          type: notification.type,
-          title: notification.title,
-          message: notification.message,
-          related_id: notification.relatedId,
-          related_type: notification.relatedType,
-          status: notification.status,
-          created_at: notification.createdAt
-        }).then(function() {
-          // Broadcast to connected clients via Supabase realtime
-          // This will be handled by the subscription system
-        }).catch(function(err) {
-          // Fall back to localStorage
-          database.notifications = database.notifications || [];
-          database.notifications.push(notification);
-          saveDatabase(database);
-        });
-      } else {
-        // LocalStorage fallback
-        database.notifications = database.notifications || [];
-        database.notifications.push(notification);
-        saveDatabase(database);
-      }
-    } catch (error) {
-      // Fall back to localStorage
-      database.notifications = database.notifications || [];
-      database.notifications.push(notification);
-      saveDatabase(database);
-    }
   }
 
   function createSession(user, remember) {
@@ -711,19 +525,7 @@
     } catch (error) {
       /* ignore */
     }
-    // Also clean up Supabase session if available
-    try {
-      var client = initSupabase();
-      if (client) {
-        // Sign out from Supabase
-        client.auth.signOut();
-      }
-    } catch (error) {
-      // ignore
-    }
   }
-
-  // ============= SERVICE REQUESTS =============
 
   function createRequest(userId, input) {
     ensureStorage();
@@ -756,100 +558,8 @@
 
     database.requests.push(request);
     saveDatabase(database);
-
-    // === REAL-TIME NOTIFICATION TO ADMINS ===
-    try {
-      notifyAdminsAboutNewRequest(request);
-    } catch (error) {
-      console.log("Request notification error (non-fatal):", error.message);
-    }
-
     return request;
   }
-
-  function notifyAdminsAboutNewRequest(newRequest) {
-    var database = getDatabase();
-
-    var notification = {
-      id: "notif_req_" + newRequest.id + "_" + Date.now() + "_" + randomHex(4),
-      type: "new_request",
-      title: "New service request submitted",
-      message: "Resident " + (newRequest.residentName || "unknown") + " submitted: " + newRequest.type,
-      relatedId: newRequest.id,
-      relatedType: "request",
-      status: "unread",
-      createdAt: nowIso()
-    };
-
-    try {
-      var client = initSupabase();
-      if (client) {
-        client.from("notifications").insert({
-          id: notification.id,
-          type: notification.type,
-          title: notification.title,
-          message: notification.message,
-          related_id: notification.relatedId,
-          related_type: notification.relatedType,
-          status: notification.status,
-          created_at: notification.createdAt
-        }).then(function() {
-          // Real-time broadcast handled by subscription system
-        }).catch(function(err) {
-          database.notifications = database.notifications || [];
-          database.notifications.push(notification);
-          saveDatabase(database);
-        });
-      } else {
-        database.notifications = database.notifications || [];
-        database.notifications.push(notification);
-        saveDatabase(database);
-      }
-    } catch (error) {
-      database.notifications = database.notifications || [];
-      database.notifications.push(notification);
-      saveDatabase(database);
-    }
-  }
-
-  function listRequests(userId) {
-    return getDatabase()
-      .requests.filter(function (request) {
-        return request.userId === userId;
-      })
-      .sort(function (a, b) {
-        return new Date(b.createdAt) - new Date(a.createdAt);
-      });
-  }
-
-  function listAllRequests(adminUserId) {
-    var database = getDatabase();
-    // In Supabase mode, we'd query the requests table directly
-    // For now, use local database
-    return database.requests
-      .map(function (request) {
-        var resident = findUser(database, request.userId);
-        return {
-          id: request.id,
-          referenceNo: request.referenceNo,
-          userId: request.userId,
-          residentName: resident ? resident.firstName + " " + resident.lastName : "Unknown resident",
-          residentEmail: resident ? resident.email : "",
-          type: request.type,
-          purpose: request.purpose,
-          contactNumber: request.contactNumber,
-          address: request.address,
-          status: request.status,
-          createdAt: request.createdAt,
-          updatedAt: request.updatedAt
-        };
-      })
-      .sort(function (a, b) {
-        return new Date(b.createdAt) - new Date(a.createdAt);
-      });
-  }
-
-  // ============= CONCERNS =============
 
   function createConcern(userId, input) {
     ensureStorage();
@@ -885,93 +595,23 @@
 
     database.concerns.push(concern);
     saveDatabase(database);
-
-    // === REAL-TIME NOTIFICATION TO ADMINS ===
-    try {
-      notifyAdminsAboutNewConcern(concern);
-    } catch (error) {
-      console.log("Concern notification error (non-fatal):", error.message);
-    }
-
     return concern;
   }
 
-  function notifyAdminsAboutNewConcern(newConcern) {
-    var database = get.database();
-
-    var notification = {
-      id: "notif_con_" + newConcern.id + "_" + Date.now() + "_" + randomHex(4),
-      type: "new_concern",
-      title: "New concern submitted",
-      message: "Resident " + newConcern.residentName + " submitted: " + newConcern.subject,
-      relatedId: newConcern.id,
-      relatedType: "concern",
-      status: "unread",
-      createdAt: nowIso()
-    };
-
-    try {
-      var client = initSupabase();
-      if (client) {
-        client.from("notifications").insert({
-          id: notification.id,
-          type: notification.type,
-          title: notification.title,
-          message: notification.message,
-          related_id: notification.relatedId,
-          related_type: notification.relatedType,
-          status: notification.status,
-          created_at: notification.createdAt
-        }).then(function() {
-          // Real-time broadcast handled by subscription system
-        }).catch(function(err) {
-          database.notifications = database.notifications || [];
-          database.notifications.push(notification);
-          saveDatabase(database);
-        });
-      } else {
-        database.notifications = database.notifications || [];
-        database.notifications.push(notification);
-        saveDatabase(database);
-      }
-    } catch (error) {
-      database.notifications = database.notifications || [];
-      database.notifications.push(notification);
-      saveDatabase(database);
-    }
-  }
-
-  function listConcerns(userId) {
+  function listRequests(userId) {
     return getDatabase()
-      .concerns.filter(function (concern) {
-        return concern.userId === userId;
+      .requests.filter(function (request) {
+        return request.userId === userId;
       })
       .sort(function (a, b) {
         return new Date(b.createdAt) - new Date(a.createdAt);
       });
   }
 
-  function listAllConcerns(adminUserId) {
-    var database = getDatabase();
-    return database.concerns
-      .map(function (concern) {
-        var resident = findUser(database, concern.userId);
-        return {
-          id: concern.id,
-          referenceNo: concern.referenceNo,
-          userId: concern.userId,
-          residentName: resident ? resident.firstName + " " + resident.lastName : "Unknown resident",
-          residentEmail: resident ? resident.email : "",
-          name: concern.name,
-          contact: concern.contact,
-          category: concern.category,
-          subject: concern.subject,
-          message: concern.message,
-          status: concern.status,
-          response: concern.response || "",
-          createdAt: concern.createdAt,
-          updatedAt: concern.updatedAt
-        };
+  function listConcerns(userId) {
+    return getDatabase()
+      .concerns.filter(function (concern) {
+        return concern.userId === userId;
       })
       .sort(function (a, b) {
         return new Date(b.createdAt) - new Date(a.createdAt);
@@ -1014,7 +654,9 @@
 
     if (index === -1) throw new Error("That concern could not be found.");
     if (database.concerns[index].status !== "Open") {
-      throw new Error("Only concerns that are still open can be cancelled. Please contact the barangay hall.");
+      throw new Error(
+        "Only concerns that are still open can be cancelled. Please contact the barangay hall."
+      );
     }
 
     var removed = database.concerns.splice(index, 1)[0];
@@ -1022,11 +664,10 @@
     return removed;
   }
 
-  // ============= ADMINISTRATOR FUNCTIONS =============
+  /* ---------- Administrator accounts & moderation ---------- */
 
   function hasAdmin() {
-    var database = getDatabase();
-    return database.users.some(function (user) {
+    return getDatabase().users.some(function (user) {
       return user.role === "admin";
     });
   }
@@ -1039,6 +680,11 @@
     return admin;
   }
 
+  /**
+   * Bootstrap the first administrator for this browser database.
+   * Only works while no administrator exists. After that, promoting
+   * or demoting residents is done from the admin panel.
+   */
   function claimAdmin(userId) {
     ensureStorage();
 
@@ -1099,7 +745,7 @@
       });
   }
 
-  function listAllConcernsAdmin(adminUserId) {
+  function listAllConcerns(adminUserId) {
     var database = getDatabase();
     requireAdmin(database, adminUserId);
 
@@ -1151,52 +797,47 @@
     request.status = status;
     request.updatedAt = nowIso();
     saveDatabase(database);
-
-    // === REAL-TIME NOTIFICATION & SYNC ===
-    try {
-      notifyRequestStatusChanged(requestId, status);
-    } catch (error) {
-      // Non-critical
-    }
-
     return request;
   }
 
-  function notifyRequestStatusChanged(requestId, newStatus) {
+  function deleteRequestAsAdmin(adminUserId, requestId) {
+    ensureStorage();
+
     var database = getDatabase();
-    var request = database.requests.find(function (r) { return r.id === requestId; });
-    var resident = database.users.find(function (u) { return u.id === request.userId; });
+    requireAdmin(database, adminUserId);
 
-    if (!request || !resident) return;
-
-    var notification = {
-      id: "notif_status_" + requestId + "_" + Date.now() + "_" + randomHex(4),
-      type: "request_status_changed",
-      title: "Service request status updated",
-      message: "Your request " + request.referenceNo + " is now " + newStatus + ".",
-      relatedId: requestId,
-      relatedType: "request",
-      residentName: resident.firstName + " " + resident.lastName,
-      residentEmail: resident.email,
-      status: newStatus,
-      statusOld: request.status,
-      createdAt: nowIso()
-    };
-
-    // Send notification to resident
-    try {
-      database.notifications = database.notifications || [];
-      // Check if notification already exists
-      var exists = database.notifications.some(function (n) {
-        return n.relatedId === requestId && n.type === "request_status_changed";
-      });
-      if (!exists) {
-        database.notifications.push(notification);
-        saveDatabase(database);
+    var index = -1;
+    for (var i = 0; i < database.requests.length; i += 1) {
+      if (database.requests[i].id === requestId) {
+        index = i;
+        break;
       }
-    } catch (error) {
-      // ignore
     }
+    if (index === -1) throw new Error("That service request could not be found.");
+
+    var removed = database.requests.splice(index, 1)[0];
+    saveDatabase(database);
+    return removed;
+  }
+
+  function deleteConcernAsAdmin(adminUserId, concernId) {
+    ensureStorage();
+
+    var database = getDatabase();
+    requireAdmin(database, adminUserId);
+
+    var index = -1;
+    for (var i = 0; i < database.concerns.length; i += 1) {
+      if (database.concerns[i].id === concernId) {
+        index = i;
+        break;
+      }
+    }
+    if (index === -1) throw new Error("That concern could not be found.");
+
+    var removed = database.concerns.splice(index, 1)[0];
+    saveDatabase(database);
+    return removed;
   }
 
   function updateConcernStatus(adminUserId, concernId, status, response) {
@@ -1227,50 +868,7 @@
     concern.response = reply;
     concern.updatedAt = nowIso();
     saveDatabase(database);
-
-    // === REAL-TIME NOTIFICATION TO RESIDENT ===
-    try {
-      notifyConcernStatusChanged(concernId, status, reply);
-    } catch (error) {
-      // Non-critical
-    }
-
     return concern;
-  }
-
-  function notifyConcernStatusChanged(concernId, newStatus, response) {
-    var database = getDatabase();
-    var concern = database.concerns.find(function (c) { return c.id === concernId; });
-    var resident = database.users.find(function (u) { return u.id === concern.userId; });
-
-    if (!concern || !resident) return;
-
-    var notification = {
-      id: "notif_con_status_" + concernId + "_" + Date.now() + "_" + randomHex(4),
-      type: "concern_status_changed",
-      title: "Concern update",
-      message: "Your concern \"" + concern.subject + "\" is now " + newStatus + ".",
-      relatedId: concernId,
-      relatedType: "concern",
-      residentName: resident.firstName + " " + resident.lastName,
-      residentEmail: resident.email,
-      status: newStatus,
-      response: response || "",
-      createdAt: nowIso()
-    };
-
-    try {
-      database.notifications = database.notifications || [];
-      var exists = database.notifications.some(function (n) {
-        return n.relatedId === concernId && n.type === "concern_status_changed";
-      });
-      if (!exists) {
-        database.notifications.push(notification);
-        saveDatabase(database);
-      }
-    } catch (error) {
-      // ignore
-    }
   }
 
   function setUserRole(adminUserId, targetUserId, role) {
@@ -1306,7 +904,7 @@
     return publicUser(target);
   }
 
-  // ============= ANNOUNCEMENTS (admin) =============
+  /* ---------- Announcements (public reading, admin-only editing) ---------- */
 
   function normaliseDate(value) {
     var text = String(value == null ? "" : value).trim();
@@ -1434,8 +1032,6 @@
     return true;
   }
 
-  // ============= DRAFT FUNCTIONS (unchanged) =============
-
   function flash(message, type) {
     try {
       global.sessionStorage.setItem(
@@ -1482,8 +1078,6 @@
     }
   }
 
-  // ============= FORMATTING FUNCTIONS (unchanged) =============
-
   function formatDate(isoDate) {
     var date = new Date(isoDate);
     if (isNaN(date.getTime())) return "—";
@@ -1506,11 +1100,15 @@
   function statusClass(status) {
     var map = {
       Pending: "status-pending",
-      "Under Review": "status-processing",
+      "Under Review": "status-in-review",
+      Approved: "status-ready",
       "In Progress": "status-processing",
-      Approved: "status-approved",
+      Processing: "status-processing",
+      "Ready for Pickup": "status-ready",
+      Completed: "status-completed",
       Resolved: "status-resolved",
       Rejected: "status-rejected",
+      Cancelled: "status-cancelled",
       Open: "status-open",
       "In Review": "status-in-review",
       Closed: "status-closed"
@@ -1518,10 +1116,126 @@
     return map[status] || "status-pending";
   }
 
-  // Override the original REQUEST_STATUSES and CONCERN_STATUSES to include new ones
-  // The original arrays are kept for backward compatibility
-  REQUEST_STATUSES = ["Pending", "Under Review", "In Progress", "Approved", "Resolved", "Rejected"];
-  CONCERN_STATUSES = ["Open", "In Review", "Resolved", "Rejected"];
+  /* ---------- Local-mode notification/activity fallbacks ---------- */
+
+  function listNotifications() {
+    // The local demo has no shared notification inbox. The cloud adapter
+    // replaces this with real Supabase notifications when configured.
+    return [];
+  }
+
+  function markNotificationRead() {
+    return true;
+  }
+
+  function markAllNotificationsRead() {
+    return true;
+  }
+
+  function unreadNotificationCount() {
+    return 0;
+  }
+
+  function getNotificationMuted() {
+    try {
+      return global.localStorage.getItem("bsl.notify.muted.v1") === "1";
+    } catch (error) {
+      return false;
+    }
+  }
+
+  function setNotificationMuted(muted) {
+    try {
+      global.localStorage.setItem("bsl.notify.muted.v1", muted ? "1" : "0");
+    } catch (error) {
+      /* ignore */
+    }
+    return !!muted;
+  }
+
+  function listActivity(limit) {
+    var database = getDatabase();
+    var items = [];
+
+    database.users.forEach(function (account) {
+      items.push({
+        id: "local_activity_user_" + account.id,
+        actorId: account.id,
+        actorName: account.firstName + " " + account.lastName,
+        action: "registered",
+        entityType: "profile",
+        entityId: account.id,
+        description:
+          (account.firstName + " " + account.lastName).trim() +
+          " created a resident account.",
+        createdAt: account.createdAt
+      });
+    });
+
+    database.requests.forEach(function (request) {
+      var resident = findUser(database, request.userId);
+      items.push({
+        id: "local_activity_request_" + request.id,
+        actorId: request.userId,
+        actorName: resident ? resident.firstName + " " + resident.lastName : "Resident",
+        action: "request_submitted",
+        entityType: "service_request",
+        entityId: request.id,
+        description:
+          (resident ? resident.firstName + " " + resident.lastName : "A resident") +
+          " submitted " +
+          request.type +
+          " (" +
+          request.referenceNo +
+          ").",
+        createdAt: request.createdAt
+      });
+    });
+
+    database.concerns.forEach(function (concern) {
+      var resident = findUser(database, concern.userId);
+      items.push({
+        id: "local_activity_concern_" + concern.id,
+        actorId: concern.userId,
+        actorName: resident ? resident.firstName + " " + resident.lastName : concern.name,
+        action: "concern_submitted",
+        entityType: "concern",
+        entityId: concern.id,
+        description:
+          (resident ? resident.firstName + " " + resident.lastName : concern.name) +
+          " submitted a " +
+          concern.category +
+          ": " +
+          concern.subject +
+          " (" +
+          concern.referenceNo +
+          ").",
+        createdAt: concern.createdAt
+      });
+    });
+
+    return items
+      .sort(function (a, b) {
+        return new Date(b.createdAt) - new Date(a.createdAt);
+      })
+      .slice(0, Number(limit) || 20);
+  }
+
+  function refreshCurrentUser() {
+    return Promise.resolve(getCurrentUser());
+  }
+
+  function onAuthChange() {
+    return function () {};
+  }
+
+  function subscribeRealtime() {
+    return null;
+  }
+
+  function unsubscribeRealtime() {}
+
+  function unsubscribeAll() {}
 
   function resetDatabase() {
     try {
@@ -1530,184 +1244,17 @@
     } catch (error) {
       /* ignore */
     }
-    // Also try to clear Supabase
-    try {
-      var client = initSupabase();
-      if (client) {
-        client.from("database_state").delete().eq("key", "bsl_db_v1").then();
-      }
-    } catch (error) {
-      // ignore
-    }
   }
-
-  // ============= REAL-TIME SUBSCRIPTION SUPPORT =============
-
-  var realtimeSubscriptions = {};
-
-  function subscribeToNewUsers(callback) {
-    var unsub = function() {};
-    try {
-      var client = initSupabase();
-      if (client) {
-        // Subscribe to users table insertions
-        var channel = client
-          .channel("public:users")
-          .on(
-            "postgres_changes",
-            { event: "INSERT", schema: "public", table: "users" },
-            function (payload) {
-              callback(payload.new);
-            }
-          )
-          .subscribe(function (status) {
-            if (status === "ERROR") {
-              // Fall back to polling/local storage
-              console.log("Supabase realtime error, falling back");
-              unsub();
-            }
-          });
-        realtimeSubscriptions.user = channel;
-        unsub = function() {
-          client.removeChannel(channel);
-        };
-      }
-    } catch (error) {
-      // Ignore - will fall back to manual checks
-    }
-    return unsub;
-  }
-
-  function subscribeToNewRequests(callback) {
-    var unsub = function() {};
-    try {
-      var client = initSupabase();
-      if (client) {
-        var channel = client
-          .channel("public:requests")
-          .on(
-            "postgres_changes",
-            { event: "INSERT", schema: "public", table: "requests" },
-            function (payload) {
-              callback(payload.new);
-            }
-          )
-          .subscribe(function (status) {
-            if (status === "ERROR") {
-              unsub();
-            }
-          });
-        realtimeSubscriptions.request = channel;
-        unsub = function() {
-          client.removeChannel(channel);
-        };
-      }
-    } catch (error) {
-      // Ignore
-    }
-    return unsub;
-  }
-
-  function subscribeToNewConcerns(callback) {
-    var unsub = function() {};
-    try {
-      var client = initSupabase();
-      if (client) {
-        var channel = client
-          .channel("public:concerns")
-          .on(
-            "postgres_changes",
-            { event: "INSERT", schema: "public", table: "concerns" },
-            function (payload) {
-              callback(payload.new);
-            }
-          )
-          .subscribe(function (status) {
-            if (status === "ERROR") {
-              unsub();
-            }
-          });
-        realtimeSubscriptions.concern = channel;
-        unsub = function() {
-          client.removeChannel(channel);
-        };
-      }
-    } catch (error) {
-      // Ignore
-    }
-    return unsub;
-  }
-
-  function subscribeToStatusUpdates(callback) {
-    var unsub = function() {};
-    try {
-      var client = initSupabase();
-      if (client) {
-        var channel = client
-          .channel("public:requests")
-          .on(
-            "postgres_changes",
-            { event: "UPDATE", schema: "public", table: "requests" },
-            function (payload) {
-              if (payload.new.status !== payload.old.status) {
-                callback(payload.new);
-              }
-            }
-          )
-          .subscribe(function (status) {
-            if (status === "ERROR") {
-              unsub();
-            }
-          });
-        realtimeSubscriptions.request_status = channel;
-        unsub = function() {
-          client.removeChannel(channel);
-        };
-      }
-    } catch (error) {
-      // Ignore
-    }
-    return unsub;
-  }
-
-  function subscribeToNewNotifications(callback) {
-    // Subscribe to new notifications across devices
-    var unsub = function() {};
-    try {
-      var client = initSupabase();
-      if (client) {
-        var channel = client
-          .channel("notifications")
-          .on(
-            "postgres_changes",
-            { event: "INSERT", schema: "public", table: "notifications" },
-            function (payload) {
-              callback(payload.new);
-            }
-          )
-          .subscribe(function (status) {
-            if (status === "ERROR") {
-              unsub();
-            }
-          });
-        realtimeSubscriptions.notification = channel;
-        unsub = function() {
-          client.removeChannel(channel);
-        };
-      }
-    } catch (error) {
-      // Ignore - will use polling instead
-    }
-    return unsub;
-  }
-
-  // ============= GLOBAL BSL OBJECT =============
 
   global.BSL = {
+    isCloud: false,
+    ready: Promise.resolve(),
     storageAvailable: storageAvailable,
     registerUser: registerUser,
     loginUser: loginUser,
     getCurrentUser: getCurrentUser,
+    refreshCurrentUser: refreshCurrentUser,
+    onAuthChange: onAuthChange,
     logout: logout,
     createRequest: createRequest,
     createConcern: createConcern,
@@ -1719,35 +1266,26 @@
     claimAdmin: claimAdmin,
     listResidents: listResidents,
     listAllRequests: listAllRequests,
-    listAllConcerns: listAllConcernsAdmin,
+    listAllConcerns: listAllConcerns,
     updateRequestStatus: updateRequestStatus,
     updateConcernStatus: updateConcernStatus,
-    deleteRequestAsAdmin: function(adminUserId, requestId) {
-      // Alias for updateRequestStatus with status change, or delete
-      return updateRequestStatus(adminUserId, requestId, "Rejected");
-    },
-    deleteConcernAsAdmin: function(adminUserId, concernId) {
-      // Delete concern
-      ensureStorage();
-      var database = getDatabase();
-      var admin = requireAdmin(database, adminUserId);
-      var index = -1;
-      for (var i = 0; i < database.concerns.length; i += 1) {
-        if (database.concerns[i].id === concernId) {
-          index = i;
-          break;
-        }
-      }
-      if (index === -1) throw new Error("That concern could not be found.");
-      var removed = database.concerns.splice(index, 1)[0];
-      saveDatabase(database);
-      return removed;
-    },
+    deleteRequestAsAdmin: deleteRequestAsAdmin,
+    deleteConcernAsAdmin: deleteConcernAsAdmin,
     setUserRole: setUserRole,
     listAnnouncements: listAnnouncements,
     createAnnouncement: createAnnouncement,
     updateAnnouncement: updateAnnouncement,
     deleteAnnouncement: deleteAnnouncement,
+    listNotifications: listNotifications,
+    markNotificationRead: markNotificationRead,
+    markAllNotificationsRead: markAllNotificationsRead,
+    unreadNotificationCount: unreadNotificationCount,
+    getNotificationMuted: getNotificationMuted,
+    setNotificationMuted: setNotificationMuted,
+    listActivity: listActivity,
+    subscribeRealtime: subscribeRealtime,
+    unsubscribeRealtime: unsubscribeRealtime,
+    unsubscribeAll: unsubscribeAll,
     flash: flash,
     consumeFlash: consumeFlash,
     saveDraft: saveDraft,
@@ -1758,13 +1296,6 @@
     resetDatabase: resetDatabase,
     REQUEST_STATUSES: REQUEST_STATUSES,
     CONCERN_STATUSES: CONCERN_STATUSES,
-    ANNOUNCEMENT_CATEGORIES: ANNOUNCEMENT_CATEGORIES,
-    // Real-time subscription helpers
-    subscribeToNewUsers: subscribeToNewUsers,
-    subscribeToNewRequests: subscribeToNewRequests,
-    subscribeToNewConcerns: subscribeToNewConcerns,
-    subscribeToStatusUpdates: subscribeToStatusUpdates,
-    subscribeToNewNotifications: subscribeToNewNotifications
+    ANNOUNCEMENT_CATEGORIES: ANNOUNCEMENT_CATEGORIES
   };
-
 })(window);

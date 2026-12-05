@@ -5,6 +5,7 @@
   var BSL = global.BSL;
   if (!BSL) return;
 
+  function startAuthPage() {
   var allowedPages = [
     "index.html",
     "announcements.html",
@@ -70,7 +71,7 @@
     );
     loginSubmit.disabled = true;
     registerSubmit.disabled = true;
-  } else if (!global.crypto || !global.crypto.subtle) {
+  } else if (!BSL.isCloud && (!global.crypto || !global.crypto.subtle)) {
     showAlert(
       "This browser cannot securely process passwords. Please open the site in an updated version of Chrome, Edge, Firefox, or Safari.",
       "error"
@@ -82,6 +83,8 @@
   var pendingFlash = BSL.consumeFlash();
   if (pendingFlash && pendingFlash.message) {
     showAlert(pendingFlash.message, pendingFlash.type || "info");
+  } else if (BSL.isCloud && typeof BSL.getCloudError === "function" && BSL.getCloudError()) {
+    showAlert(BSL.getCloudError(), "error");
   }
 
   function showAlert(message, type) {
@@ -273,5 +276,12 @@
 
   if (currentMode === "register") {
     document.title = "Create Account · Barangay Sta. Lucia";
+  }
+  }
+
+  if (BSL.ready && typeof BSL.ready.then === "function") {
+    BSL.ready.then(startAuthPage, startAuthPage);
+  } else {
+    startAuthPage();
   }
 })(window);

@@ -3,16 +3,26 @@
   "use strict";
 
   var BSL = global.BSL;
-  var user = BSL ? BSL.getCurrentUser() : null;
   var isPortalPage = document.body.getAttribute("data-page") === "portal";
 
-  document.querySelectorAll('a.cta-button[href="portal.html"]').forEach(function (link) {
-    if (user) {
-      link.textContent = "My Portal";
-    } else if (!isPortalPage) {
-      link.textContent = "Resident Login";
-    }
-  });
+  function updatePortalLinks() {
+    var user = BSL ? BSL.getCurrentUser() : null;
+    document.querySelectorAll('a.cta-button[href="portal.html"]').forEach(function (link) {
+      if (user) {
+        link.textContent = "My Portal";
+      } else if (!isPortalPage) {
+        link.textContent = "Resident Login";
+      }
+    });
+  }
+
+  updatePortalLinks();
+  if (BSL && BSL.ready && typeof BSL.ready.then === "function") {
+    BSL.ready.then(updatePortalLinks);
+  }
+  if (BSL && typeof BSL.onAuthChange === "function") {
+    BSL.onAuthChange(updatePortalLinks);
+  }
 
   var body = document.body;
   var reduceMotion =
